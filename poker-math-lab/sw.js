@@ -1,57 +1,16 @@
-/* Poker Math Lab — Service Worker（离线缓存） */
-const CACHE = 'pml-v7';
-const ASSETS = [
-  './',
-  './index.html',
-  './app.js',
-  './engine.js',
-  './manifest.json',
-  './icons/icon.svg',
-  './icons/01a208e0-8e1f-7ea0-91c0-0db5c496a136-icon-180.png',
-  './icons/01a208e0-ec40-7e90-9995-aa75dbfdf4f8-icon-192.png',
-  './icons/01a208e1-0de2-79e4-a590-d6d1db51697b-icon-512.png',
-];
-
-self.addEventListener('install', e => {
-  e.waitUntil(
-    caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())
-  );
+/* Poker Math Lab — Service Worker Kill Switch (V2.1)
+ * 旧版 PWA 的 sw.js 会缓存全部页面资源。本文件替换旧 SW：
+ * 安装后立即跳过等待，激活时清空所有 Cache Storage、注销自身，
+ * 并通知所有已打开页面重新从网络加载。此后站点为纯静态、无 SW。 */
+self.addEventListener('install', () => { self.skipWaiting(); });
+self.addEventListener('activate', (e) => {
+  e.waitUntil((async () => {
+    try { const keys = await caches.keys(); await Promise.all(keys.map((k) => caches.delete(k))); } catch (_) {}
+    try { await self.registration.unregister(); } catch (_) {}
+    try {
+      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const c of clients) { try { c.navigate(c.url); } catch (_) {} }
+    } catch (_) {}
+  })());
 });
-
-self.addEventListener('activate', e => {
-  e.waitUntil(
-    caches.keys()
-      .then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
-      .then(() => self.clients.claim())
-  );
-});
-
-/* 代码类文件（HTML/JS/manifest）：网络优先，失败回退缓存 —— 保证更新即时生效 */
-/* 图标等静态资源：缓存优先，离线秒开 */
-self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET') return;
-  const url = new URL(e.request.url);
-  const isCode = /\/(index\.html|app\.js|engine\.js|manifest\.json)?$/.test(url.pathname)
-    || url.pathname.endsWith('/');
-
-  if (isCode) {
-    e.respondWith(
-      fetch(e.request).then(res => {
-        const copy = res.clone();
-        caches.open(CACHE).then(c => c.put(e.request, copy));
-        return res;
-      }).catch(() => caches.match(e.request).then(hit => hit || caches.match('./index.html')))
-    );
-  } else {
-    e.respondWith(
-      caches.match(e.request).then(hit =>
-        hit ||
-        fetch(e.request).then(res => {
-          const copy = res.clone();
-          caches.open(CACHE).then(c => c.put(e.request, copy));
-          return res;
-        }).catch(() => caches.match('./index.html'))
-      )
-    );
-  }
-});
+self.addEventListener('fetch', () => { /* 不拦截：全部请求直通网络 */ });
