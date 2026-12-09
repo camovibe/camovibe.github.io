@@ -440,7 +440,7 @@ details.pending-box{display:none}
   </div>
   <div class="top-actions">
     <span class="pill">ENGINE v1.1 · LOCAL</span>
-    <span class="pill" id="levelPill">LV 1 · 入门</span>
+    <span class="pill" id="levelPill" style="cursor:pointer" title="点击查看等级详情">LV 1 · 入门</span>
     <button class="icon-btn" id="helpBtn" aria-label="帮助">?</button>
   </div>
 </header>
@@ -888,6 +888,59 @@ async function refreshMathAcc(){
   $('#homeAccuracy').textContent=total?Math.round(ok/total*100)+'%':'—';
 }
 
+/* ---------- 等级体系：实战手数 + 分层正确率门槛（逐级解锁，不可跳级） ---------- */
+const LEVEL_NAMES=['','入门','新手','进阶','熟练','职业'];
+const LEVEL_GATES=[null,                                              // LV1 入门：默认
+  {hands:20, tiers:[{t:0,acc:70,min:20}]},                            // LV2 新手：基础层 ≥70%
+  {hands:80, tiers:[{t:0,acc:70,min:20},{t:1,acc:75,min:20}]},        // LV3 进阶：+ 修正层 ≥75%
+  {hands:200,tiers:[{t:0,acc:70,min:20},{t:1,acc:75,min:20},{t:2,acc:80,min:20}]}, // LV4 熟练：+ 博弈层 ≥80%
+  {hands:500,tiers:[{t:0,acc:85,min:20},{t:1,acc:85,min:20},{t:2,acc:85,min:20}]}, // LV5 职业：全部层 ≥85%
+];
+const TIER_OF={};MODULES13.forEach(m=>TIER_OF[m.drill]=m.tier);
+function layerStats(drills){
+  return [0,1,2].map(t=>{
+    const rec=drills.filter(d=>TIER_OF[d.module]===t);
+    const ok=rec.filter(d=>d.correct).length;
+    return {tier:t,n:rec.length,acc:rec.length?Math.round(ok/rec.length*100):null};
+  });
+}
+function evalLevel(handCount,stats){
+  const detail=[null];
+  for(let i=1;i<LEVEL_GATES.length;i++){
+    const g=LEVEL_GATES[i];
+    const handOk=handCount>=g.hands;
+    const reqs=g.tiers.map(r=>{
+      const s=stats[r.t];
+      const pass=s.acc!=null&&s.n>=r.min&&s.acc>=r.acc;
+      return {t:r.t,acc:r.acc,min:r.min,have:s.n,haveAcc:s.acc,pass};
+    });
+    detail.push({lv:i+1,hands:g.hands,handOk,reqs,pass:handOk&&reqs.every(r=>r.pass)});
+  }
+  let lv=1;
+  for(const d of detail.slice(1)){if(d.pass)lv=d.lv;else break;}
+  return {lv,detail};
+}
+function showLevelDetail(){
+  Promise.all([DB().listHands(),DB().listDrills()]).then(([hands,drills])=>{
+    const stats=layerStats(drills);
+    const {lv,detail}=evalLevel(hands.length,stats);
+    let html='<table class="stat-table" style="width:100%"><tr><th>层级</th><th>题数</th><th>正确率</th></tr>'
+      +stats.map(s=>`<tr><td>${TIER_LABELS[s.tier]}</td><td>${s.n}</td><td>${s.acc==null?'—':s.acc+'%'}</td></tr>`).join('')
+      +'</table>';
+    html+=`<p>当前等级 <b>LV ${lv} · ${LEVEL_NAMES[lv]}</b>。升级同时要求实战手数与对应层级正确率，逐级解锁，刷题量或只打牌都无法跳级。</p>`;
+    if(lv<5){
+      const next=detail.find(d=>d&&d.lv===lv+1);
+      const rows=[`<tr><td>实战手数 ≥${next.hands}</td><td>${next.handOk?'✓':hands.length+'/'+next.hands}</td></tr>`]
+        .concat(next.reqs.map(r=>{
+          const st=r.pass?'✓':(r.have<r.min?`题数 ${r.have}/${r.min}`:`正确率 ${r.haveAcc==null?'—':r.haveAcc+'%'}/${r.acc}%`);
+          return `<tr><td>${TIER_LABELS[r.t]} ≥${r.acc}%（至少 ${r.min} 题）</td><td>${st}</td></tr>`;
+        })).join('');
+      html+=`<p>下一级 <b>LV ${next.lv} · ${LEVEL_NAMES[next.lv]}</b> 门槛：</p><table class="stat-table" style="width:100%">${rows}</table>`;
+    }
+    showModal('等级详情',html,'知道了');
+  }).catch(()=>showModal('等级详情','数据库不可用，无法读取训练记录。','知道了'));
+}
+
 async function refreshHome(){
   let hands=[],drills=[];try{if(DB())[hands,drills]=await Promise.all([DB().listHands(),DB().listDrills()]);}catch(e){}
   const net=hands.reduce((s,h)=>s+(Number(h.heroNet)||0),0);const n=hands.length;
@@ -896,8 +949,8 @@ async function refreshHome(){
   $('#homeBB100').textContent=n>=100?fmt(net/n*100,1):'—';
   const ok=drills.filter(d=>d.correct).length;
   $('#homeAccuracy').textContent=drills.length?Math.round(ok/drills.length*100)+'%':'—';
-  const lv=n>=500?5:n>=200?4:n>=80?3:n>=20?2:1;
-  $('#levelPill').textContent=`LV ${lv} · ${['','入门','新手','进阶','熟练','职业'][lv]}`;
+  const lvInfo=evalLevel(n,layerStats(drills));
+  $('#levelPill').textContent=`LV ${lvInfo.lv} · ${LEVEL_NAMES[lvInfo.lv]}`;
   refreshMathAcc();
 }
 
@@ -1401,11 +1454,13 @@ $('#clearData').addEventListener('click',()=>showModal('清空全部数据？','
 }));
 
 /* ---------- 帮助与初始化 ---------- */
+$('#levelPill').addEventListener('click',showLevelDetail);
 $('#helpBtn').addEventListener('click',()=>showModal('Poker Math Lab V2.2',
   '<p><b>数学训练</b>：13 个模块全部解锁，分基础层（Outs/权益/赔率/数感/决策）、修正层（脏 Outs/对局/组合数/EV）、博弈层（防守频率/范围权益/半诈唬/SPR），场景题带牌面渲染。</p>'
   +'<p><b>实战模拟</b>：引擎 v1.1 驱动完整现金桌规则，SPR 已按有效筹码口径计算。桌面端支持 F/C/R/A/N 快捷键。</p>'
   +'<p><b>教练面板</b>：决策点异步计算对随机范围的 Monte Carlo 权益、所需胜率、Outs、跟注 EV 与 MDF。</p>'
-  +'<p><b>数据与复盘</b>：新增按位置统计（BTN/CO/HJ/UTG/SB/BB）与复盘筛选器，支持一键复制单手牌局记录。</p>','知道了'
+  +'<p><b>数据与复盘</b>：新增按位置统计（BTN/CO/HJ/UTG/SB/BB）与复盘筛选器，支持一键复制单手牌局记录。</p>'
+  +'<p><b>等级</b>：LV1–LV5 由「实战手数 + 分层正确率」共同决定并逐级解锁（如 LV2 需 20 手且基础层正确率 ≥70%、至少 20 题），点击顶部等级胶囊可查看每层数据与下一级门槛。</p>','知道了'
 ));
 
 checkDeps();renderModuleTiles();refreshHome();
