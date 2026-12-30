@@ -518,6 +518,7 @@ details.pending-box{display:none}
         <div class="card kpi-card span-3"><div class="eyebrow">NET RESULT</div><div class="metric" id="homeProfit">0 <small>BB</small></div><p>累计模拟净盈亏</p></div>
         <div class="card kpi-card span-3"><div class="eyebrow">BB / 100</div><div class="metric" id="homeBB100">—</div><p>≥100 手才估算</p></div>
         <div class="card kpi-card span-3"><div class="eyebrow">MATH ACCURACY</div><div class="metric" id="homeAccuracy">—</div><p>数学训练正确率</p></div>
+        <div class="card span-12" id="combatHomeCard" style="padding:14px 16px"></div>
 
         <div class="card span-8">
           <div class="section-head"><h2>训练路径</h2><span>YOUR NEXT EDGE</span></div>
@@ -1060,23 +1061,258 @@ function evalLevel(handCount,stats){
   for(const d of detail.slice(1)){if(d.pass)lv=d.lv;else break;}
   return {lv,detail};
 }
+
+/* ---------- 双轨实力体系：训练 LV（只升不降的题库徽章） vs 实战战力（动态当前实力） ---------- */
+const COMBAT_TIERS=[
+  {min:0, max:39, name:'S1 · 感觉型娱乐玩家', short:'娱乐新手',
+   realWorld:'主要靠牌力和直觉做决定，很少算赔率。在线下纯朋友娱乐局里属于常见的后段水平；放到线上微级别通常长期亏损。'},
+  {min:40,max:54, name:'S2 · 入门及格玩家', short:'入门合格',
+   realWorld:'会看基本牌力、粗略算赔率，但执行不稳、容易跟注偏宽。经验估计约在线下普通娱乐局中游（前 40%–60%）；线上微级别常客池里仍偏弱势。'},
+  {min:55,max:69, name:'S3 · 业余熟练玩家', short:'业余熟练',
+   realWorld:'数学能算、翻前范围有纪律。经验估计可排进线下普通娱乐局前 15%–30%（超越多数纯娱乐玩家）；但在有老手的线上低级别局里只算中等新常客，距离稳定盈利还差翻后细节。'},
+  {min:70,max:82, name:'S4 · 业余强手 / 微级别盈利候选', short:'业余强手',
+   realWorld:'理论会算且上桌基本做得到，纪律性明显好于普通玩家。经验估计线下普通娱乐局前 5%–10%；在规范线上微级别（NL2–NL10）具备争取长期正收益的潜力，但具体能否盈利仍取决于对手池强度、抽水与真人样本验证，不作收益率承诺。'},
+  {min:83,max:100,name:'S5 · 准职业级数学思维（模拟器内）', short:'准职业区间',
+   realWorld:'在本模拟器的统计口径下，范围、赔率、计算与执行高度稳定。边界提醒：这不等于真人中高级局战力——尚未考核真人对手的针对性剥削、ICM 和复杂心理博弈。'}
+];
+const LV_COMBAT_ANCHOR={1:35,2:44,3:53,4:60,5:72};
+
+function computeCombatPower(hands,drills,lvInfo){
+  hands=hands||[];drills=drills||[];
+  const n=hands.length;
+  const S=k=>hands.reduce((s,h)=>s+((h.stats&&Number(h.stats[k]))||0),0);
+  const sumKeys=ks=>ks.reduce((a,k)=>a+S(k),0);
+  const vpDenom=S('vpipOpp'),pfDenom=S('pfrOpp');
+  const vp=vpDenom>0?S('vpip')/vpDenom:null;
+  const pf=pfDenom>0?S('pfr')/pfDenom:null;
+  const ag=S('aggr'),pa=S('pass'),af=pa>0?ag/pa:(ag>0?3.8:null); // 纯下注无跟注样本记 AF=3.8 防无穷大拉爆，仍属偏凶区间
+  const sawN=S('sawFlop');
+  const wtsdOpp=S('wtsdOpp'),wtsdW=S('wtsd'),wsdW=S('wsd');
+  const wtsd=wtsdOpp>0?wtsdW/wtsdOpp:null, wsd=wtsdW>0?wsdW/wtsdW:null;
+
+  const dims=[];
+  // A. 数学基本功（权重 30）：先验收缩防 20 题蒙对虚高
+  const tierW=[0.4,0.3,0.3], tParts=[];let totalOk=0,totalN=0,timedN=0,speedOk=0;
+  for(const d of drills){
+    if(d.correct){totalOk++;}totalN++;
+    const t=TIER_OF[d.module];
+    if(t===0||t===1||t===2){tParts.push({t,ok:d.correct?1:0});}
+    if(typeof d.timeMs==='number'&&d.timeMs>0){
+      const m=MODULES13.find(x=>x.drill===d.module);
+      if(m){timedN++;if(d.timeMs<=m.par*1000*1.5)speedOk++;}
+    }
+  }
+  const accScoreOf=a=>clamp(Math.round((a-0.35)/0.6*90+10),5,100);
+  let mathScore=null;
+  if(tParts.length){
+    const tData=[0,1,2].map(t=>{
+      const rows=drills.filter(d=>TIER_OF[d.module]===t);
+      const nt=rows.length,okt=rows.filter(d=>d.correct).length;
+      return {t,n:nt,ok:okt,acc:nt?okt/nt:null,shrunk:nt?(okt+20)/(nt+40):null};
+    }).filter(x=>x.n>=5);
+    if(tData.length){
+      const wSum=tData.reduce((a,x)=>a+tierW[x.t],0);
+      mathScore=tData.reduce((a,x)=>a+accScoreOf(x.shrunk)*tierW[x.t],0)/wSum;
+    }
+  }
+  const speedRate=timedN>=5?speedOk/timedN:null;
+  dims.push({key:'math',name:'数学基本功',weight:30,score:mathScore==null?null:Math.round(mathScore),
+    text:totalN?`累计 ${totalN} 题，整体正确率 ${Math.round(totalOk/totalN*100)}%`:'暂无刷题记录'});
+
+  // B. 翻前纪律（权重 30）：VPIP 健康平台 20-30%，VPIP-PFR 差（被动跟注缺口）
+  let preScore=null;
+  if(vp!=null&&vpDenom>0){
+    const vpScore=vp<0.2?clamp(100-(0.2-vp)*500,5,100):(vp<=0.3?100:clamp(100-(vp-0.3)*380,5,100));
+    const gap=pf!=null?Math.max(0,vp-pf):0.1;
+    const gapScore=gap<=0.08?100:clamp(100-(gap-0.08)*450,5,100);
+    preScore=0.55*vpScore+0.45*gapScore;
+  }
+  dims.push({key:'preflop',name:'翻前范围纪律',weight:30,score:preScore==null?null:Math.round(preScore),
+    text:vp!=null?`VPIP ${Math.round(vp*100)}% · PFR ${pf!=null?Math.round(pf*100):0}%`:'暂无手牌数据'});
+
+  // C. 攻防与摊牌平衡（权重 25）
+  let postScore=null;
+  if(af!=null&&(ag+pa)>=10&&wtsd!=null&&wtsdOpp>=8){
+    const afEff=af;
+    const afScore=afEff<1.5?clamp(100-(1.5-afEff)*45,10,100):(afEff<=2.5?100:clamp(100-(afEff-2.5)*25,10,100));
+    const wtsdScore=wtsd<0.22?clamp(100-(0.22-wtsd)*350,10,100):(wtsd<=0.32?100:clamp(100-(wtsd-0.32)*400,10,100));
+    const wsdShrunk=(wsdW+6.36)/(wtsdW+12); // 先验收缩：防 1 次摊牌输赢大幅拉分
+    const wsdScore=clamp(100-Math.abs(wsdShrunk-0.53)*180,15,100);
+    postScore=0.45*afScore+0.4*wtsdScore+0.15*wsdScore;
+  }
+  dims.push({key:'postflop',name:'攻防与摊牌平衡',weight:25,score:postScore==null?null:Math.round(postScore),
+    text:(ag+pa)>0?`AF ${af!=null?fmt(af,2):'—'} · 翻牌后入池 ${sawN} 次${wtsd!=null?` · 摊牌率 ${Math.round(wtsd*100)}%`:''}`:'翻后样本不足'});
+
+  // D. 赔率执行纪律（权重 15）：仅统计开过教练监控的手牌（避免把没开监控当满分）
+  const monitored=hands.filter(h=>h.coachMonitored||(Array.isArray(h.noteDetails)&&h.noteDetails.length)||(h.notes||[]).some(x=>String(x).includes('教练备注')));
+  let oddsScore=null,negEvCnt=0,overFoldCnt=0;
+  if(monitored.length){
+    negEvCnt=monitored.filter(h=>{const nd=Array.isArray(h.noteDetails)?h.noteDetails:[];return nd.some(x=>x.kind==='negEV')||(!nd.length&&(h.notes||[]).some(x=>String(x).includes('负 EV')));}).length;
+    overFoldCnt=monitored.filter(h=>{const nd=Array.isArray(h.noteDetails)?h.noteDetails:[];return nd.some(x=>x.kind==='overFold')||(!nd.length&&(h.notes||[]).some(x=>String(x).includes('过度弃牌')));}).length;
+    const badRate=(negEvCnt+overFoldCnt*0.6)/monitored.length;
+    oddsScore=clamp(100-badRate*500,5,100);
+  }
+  dims.push({key:'oddsExec',name:'赔率执行纪律',weight:15,score:oddsScore==null?null:Math.round(oddsScore),
+    text:monitored.length?`教练监控 ${monitored.length} 手：负 EV 跟注 ${negEvCnt} 次、赔率够却弃牌 ${overFoldCnt} 次`:'未开教练模式，暂未考核'});
+
+  const avail=dims.filter(d=>d.score!=null);
+  const wSum=avail.reduce((a,d)=>a+d.weight,0);
+  const rawScore=avail.length?avail.reduce((a,d)=>a+d.score*d.weight,0)/wSum:null;
+  const score=rawScore==null?null:Math.round(rawScore);
+
+  // 样本置信度（0-100）与误差区间
+  const cov=avail.length/4;
+  const confRaw=0.45*Math.min(1,n/300)+0.25*Math.min(1,totalN/120)+0.3*cov;
+  const confidenceScore=Math.round(confRaw*100);
+  const confidenceLabel=confidenceScore<25?'低':confidenceScore<50?'中低':confidenceScore<80?'中高':'高';
+  const err=clamp(Math.round(4+(100-confidenceScore)*0.13),4,18);
+  const bandLow=score==null?null:Math.max(0,score-err),bandHigh=score==null?null:Math.min(100,score+err);
+
+  // 真实世界定位分档（用 score 定位，同时提示区间是否跨档）
+  const tier=score==null?null:COMBAT_TIERS.find(t=>score>=t.min&&score<=t.max)||COMBAT_TIERS[COMBAT_TIERS.length-1];
+  const lowTier=bandLow!=null?COMBAT_TIERS.find(t=>bandLow>=t.min&&bandLow<=t.max):null;
+
+  // LV 名实一致性诊断
+  const lv=lvInfo?lvInfo.lv:1;
+  const anchor=LV_COMBAT_ANCHOR[lv]||35;
+  let consistency={status:'insufficient',label:'样本不足',text:''};
+  if(score==null||n<30){
+    consistency={status:'insufficient',label:'样本不足',text:`实战只有 ${n} 手（判断名实是否相符至少需要 30 手），当前分数${score==null?'还无法计算':'只能反映刷题轮廓'}，还不能代表真实牌桌战力。`};
+  }else{
+    const diff=score-anchor;
+    const weakest=avail.slice().sort((a,b)=>a.score-b.score)[0];
+    if(diff>=-6){
+      consistency={status:'match',label:'名实基本匹配',text:`你的实战战力（${score}±${err}）撑得起训练等级 LV${lv}：题库学到的数学大部分已经转化成了牌桌纪律。`};
+    }else if(diff<-12){
+      consistency={status:'quizAhead',label:'做题强于上桌（背离）',text:`你的 LV${lv} 主要由刷题正确率与模拟手数撑起，但上桌数据只支撑约 ${score} 分的实战水平${weakest?`（当前最短板：${weakest.name}）`:''}。简单说：你是「会做题但上桌没完全做到」，这个 LV${lv} 还不能直接当成超越多数业余玩家的证明。`};
+    }else{
+      consistency={status:'partial',label:'基本匹配、实战略偏弱',text:`实战战力（${score}）与 LV${lv} 大体同档但略低于该等级典型水平${weakest?`，主要拖分项是「${weakest.name}」（${weakest.score} 分）`:''}。`};
+    }
+  }
+
+  // 短板行动建议（可执行）
+  const adviceMap={
+    math:'每天刷 2 组薄弱层（尤其修正层/博弈层）并点「错题重练」，目标三层题量各 ≥60 题且收缩正确率 ≥80%。',
+    preflop:'把翻前 VPIP 稳定压回 20%–30%，把「跟注多于加注」改成先加注：每次入池前问一句「这手牌敢不敢 open raise？」不敢就扔。',
+    postflop:'减少被动「跟了再看」：好牌面用 1/3–1/2 池主动下注拿主动权，烂牌面弃掉不值得追的听牌，把摊牌率控制到 22%–32%。',
+    oddsExec:monitored.length?'开「教练模式」打 50 手，每次跟注前心算对比「我的胜率 vs 底池赔率所需胜率」，只在胜率 ≥ 所需时跟注。':'去「实战模拟」开启教练模式打 50 手，把「赔率执行纪律」这一维点亮。'
+  };
+  const weakestDim=avail.slice().sort((a,b)=>a.score-b.score)[0];
+  let nextAction='';
+  if(n<50)nextAction=`先去「实战模拟」再打 ${50-n} 手（建议开教练模式），把手牌样本推到 50 手以上，当前战力分的可信度会明显上升。`;
+  else if(weakestDim)nextAction=adviceMap[weakestDim.key];
+  else nextAction=adviceMap.math;
+
+  // 距下一档进度
+  let nextTier=null,tierProgressPct=0;
+  if(score!=null&&tier){
+    if(score<100){
+      nextTier=COMBAT_TIERS.find(t=>t.min>tier.min)||null;
+      const hi=nextTier?nextTier.min:100;
+      tierProgressPct=clamp(Math.round((score-tier.min)/Math.max(1,hi-tier.min)*100),0,100);
+    }
+  }
+
+  // 结果参考（不纳入战力分，避免运气当实力）
+  const net=hands.reduce((a,h)=>a+(Number(h.heroNet)||0),0);
+  const bb100=n>=100?net/n*100:null;
+  const allins=hands.filter(h=>h.allin);
+  const luckDiff=allins.length?allins.reduce((a,h)=>a+((h.allin.actualNet||0)-(h.allin.evNet||0)),0):null;
+
+  return {score,bandLow,bandHigh,err,confidenceScore,confidenceLabel,tier,lowTier,n,totalDrills:totalN,speedRate,speedTimedN:timedN,
+    dims,consistency,nextAction,nextTier,tierProgressPct,bb100,luckDiff,allinCount:allins.length};
+}
+
+function combatCardInnerHTML(cp,lv,compact){
+  const cCls=cp.consistency.status==='match'?'green':'orange';
+  const scText=cp.score==null?'—':String(cp.score);
+  const bandText=cp.bandLow!=null?`${cp.bandLow}–${cp.bandHigh} 区间`:'样本不足';
+  const lvLabel=lv?`LV ${lv} · ${LEVEL_NAMES[lv]||''}`:'LV —';
+  const tierHtml=cp.tier?`<div style="font-size:13px;font-weight:700;color:var(--text);margin-top:4px">${cp.tier.name}</div>
+    <div style="font-size:12px;color:var(--muted);line-height:1.7;margin-top:4px">${cp.tier.realWorld}${cp.lowTier&&cp.tier&&cp.lowTier.min!==cp.tier.min?`<br>（考虑样本波动，下限也可能落在「${cp.lowTier.short}」档）`:''}</div>`
+    :`<div style="font-size:12.5px;color:var(--muted);margin-top:6px">还没有足够数据生成实战战力分。去打几手实战（或先刷 20 道题）即可点亮。</div>`;
+  const speedLine=cp.speedRate!=null?`<div style="font-size:11.5px;color:var(--muted);margin-top:4px">心算速度参考：目标时限 1.5 倍内完成率 ${Math.round(cp.speedRate*100)}%（${cp.speedTimedN} 道计时题）</div>`:'';
+  const dimsHtml=compact?'':`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:10px">
+    ${cp.dims.map(d=>`<div style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:rgba(255,255,255,.015)">
+      <div style="display:flex;justify-content:space-between;font-size:11.5px"><span class="muted">${d.name}</span><b class="${d.score==null?'muted':d.score>=70?'green':d.score<50?'red':'orange'}">${d.score==null?'未考核':d.score+'分'}</b></div>
+      <div style="font-size:10.5px;color:var(--muted);margin-top:4px;line-height:1.45">${d.text}</div>
+    </div>`).join('')}</div>`;
+  const nextTxt=cp.score==null?'':(cp.nextTier?`距下一档「${cp.nextTier.short}」（${cp.nextTier.min} 分）还差 ${Math.max(0,cp.nextTier.min-cp.score)} 分`:'已达本模型最高档（83+ 分）');
+  const luckTxt=cp.luckDiff!=null?`All-in 运气偏差 ${cp.luckDiff>=0?'+':''}${fmt(cp.luckDiff,1)} BB（实际盈亏减期望盈亏，不计入战力分）`:'';
+  return `<div style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start;justify-content:space-between">
+      <div style="flex:1 1 180px;min-width:150px">
+        <div class="eyebrow">实战战力（动态）</div>
+        <div style="display:flex;align-items:baseline;gap:8px;margin-top:4px">
+          <span class="mono" style="font-size:36px;font-weight:800;line-height:1">${scText}</span>
+          ${cp.bandLow!=null?`<span class="muted mono" style="font-size:13px">±${cp.err}</span>`:''}
+          <span class="tag">${cp.confidenceLabel}置信</span>
+        </div>
+        <div style="font-size:11px;color:var(--muted);margin-top:5px">${bandText} · 训练等级 ${lvLabel}</div>
+      </div>
+      <div style="flex:2 1 260px;min-width:200px">
+        <div style="display:flex;justify-content:space-between;font-size:11.5px;align-items:center;gap:8px">
+          <span>名实一致性：<b class="${cCls}">${cp.consistency.label}</b></span>
+          ${nextTxt?`<span class="muted">${nextTxt}</span>`:''}
+        </div>
+        ${cp.nextTier?`<div class="power-bar" style="margin-top:6px"><div class="power-fill" style="width:${cp.tierProgressPct}%"></div></div>`:''}
+        <p style="margin:8px 0 0;font-size:12.5px;line-height:1.75;color:#d7dce3">${cp.consistency.text}</p>
+      </div>
+    </div>
+    ${tierHtml}
+    ${dimsHtml}
+    <div class="notice" style="margin-top:10px;font-size:12px;line-height:1.7"><b>下一步最该做什么：</b>${cp.nextAction}</div>
+    ${speedLine}
+    ${cp.bb100!=null||luckTxt?`<div style="font-size:11px;color:var(--muted);margin-top:6px">结果参考（不决定实力分）：${cp.bb100!=null?`模拟 BB/100 = ${fmt(cp.bb100,1)}（${cp.n} 手，波动很大仅供参考）`:''}${cp.bb100!=null&&luckTxt?' · ':''}${luckTxt}</div>`:''}
+    <div style="font-size:10.5px;color:var(--muted);margin-top:8px;line-height:1.6">口径：实战战力由「数学基本功 30% + 翻前纪律 30% + 攻防摊牌 25% + 赔率执行 15%」按已有数据加权（以决策纪律为主，净盈亏与 BB/100 不直接计分；未考核维度不占权重但拉低置信度）；对正确率与摊牌胜率做平滑收缩防小样本刷分。真实世界分位参考为经验启发式估计，非大样本统计承诺。</div>`;
+}
+
+function renderCombatHomeCard(hands,drills,lvInfo){
+  const el=document.getElementById('combatHomeCard');if(!el)return;
+  const cp=computeCombatPower(hands,drills,lvInfo);
+  el.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+    <div class="eyebrow" style="margin:0">双轨实力面板 · SKILL vs RANK</div>
+    <button class="btn subtle small" data-combat-detail="1">查看真实实力对照表 →</button>
+  </div>`+combatCardInnerHTML(cp,lvInfo.lv,true);
+}
+
 function showLevelDetail(){
   Promise.all([DB().listHands(),DB().listDrills()]).then(([hands,drills])=>{
     const stats=layerStats(drills);
-    const {lv,detail}=evalLevel(hands.length,stats);
-    let html='<table class="stat-table" style="width:100%"><tr><th>层级</th><th>题数</th><th>正确率</th></tr>'
+    const lvInfo=evalLevel(hands.length,stats);
+    const {lv,detail}=lvInfo;
+    const cp=computeCombatPower(hands,drills,lvInfo);
+    let html=`<div class="eyebrow" style="margin-bottom:6px">轨道一 · 训练等级（题库徽章，只升不降）</div>`;
+    html+='<table class="stat-table" style="width:100%"><tr><th>层级</th><th>题数</th><th>正确率</th></tr>'
       +stats.map(s=>`<tr><td>${TIER_LABELS[s.tier]}</td><td>${s.n}</td><td>${s.acc==null?'—':s.acc+'%'}</td></tr>`).join('')
       +'</table>';
-    html+=`<p>当前等级 <b>LV ${lv} · ${LEVEL_NAMES[lv]}</b>。升级同时要求实战手数与对应层级正确率，逐级解锁，刷题量或只打牌都无法跳级。</p>`;
+    html+=`<p style="font-size:12.5px">当前等级 <b>LV ${lv} · ${LEVEL_NAMES[lv]}</b>。升级同时要求实战手数与对应层级正确率，逐级解锁，刷题量或只打牌都无法跳级。注意：<b>训练 LV 衡量的是「做题水平 + 模拟出勤」，不是真钱牌桌战力。</b></p>`;
     if(lv<5){
       const next=detail.find(d=>d&&d.lv===lv+1);
+      const parts=[];
+      const handPart=Math.min(1,hands.length/next.hands);parts.push(handPart);
+      next.reqs.forEach(r=>{
+        const accPart=r.haveAcc!=null?Math.min(1,r.haveAcc/r.acc):0;
+        const minPart=Math.min(1,r.have/Math.max(1,r.min));
+        parts.push(Math.min(accPart,minPart));
+      });
+      const readiness=Math.round(parts.reduce((a,b)=>a+b,0)/parts.length*100);
       const rows=[`<tr><td>实战手数 ≥${next.hands}</td><td>${next.handOk?'✓':hands.length+'/'+next.hands}</td></tr>`]
         .concat(next.reqs.map(r=>{
           const st=r.pass?'✓':(r.have<r.min?`题数 ${r.have}/${r.min}`:`正确率 ${r.haveAcc==null?'—':r.haveAcc+'%'}/${r.acc}%`);
           return `<tr><td>${TIER_LABELS[r.t]} ≥${r.acc}%（至少 ${r.min} 题）</td><td>${st}</td></tr>`;
         })).join('');
-      html+=`<p>下一级 <b>LV ${next.lv} · ${LEVEL_NAMES[next.lv]}</b> 门槛：</p><table class="stat-table" style="width:100%">${rows}</table>`;
+      html+=`<p>下一级 <b>LV ${next.lv} · ${LEVEL_NAMES[next.lv]}</b> 门槛（升级准备度 <b class="mono">${readiness}%</b>）：</p><div class="power-bar" style="margin-bottom:8px"><div class="power-fill" style="width:${readiness}%"></div></div><table class="stat-table" style="width:100%">${rows}</table>`;
     }
+    if(cp.speedRate!=null)html+=`<p style="font-size:12px" class="muted">心算速度：计时题目标时限 1.5 倍内完成率 ${Math.round(cp.speedRate*100)}%（共 ${cp.speedTimedN} 道计时题；答题用时已记录，越熟练占比越高）。</p>`;
+    html+=`<hr style="border:none;border-top:1px solid var(--line);margin:14px 0"><div class="eyebrow" style="margin-bottom:8px">轨道二 · 实战战力（动态实力，会随近期表现上下浮动）</div>`;
+    html+=`<div style="border:1px solid var(--line);border-radius:10px;padding:12px;background:rgba(255,255,255,.015)">${combatCardInnerHTML(cp,lv,false)}</div>`;
+    html+=`<div class="eyebrow" style="margin:14px 0 6px">每个战力档约等于什么真实世界水平？（经验估计）</div>
+      <table class="stat-table" style="width:100%;font-size:11px"><tr><th>档位</th><th>分数</th><th>线下普通娱乐局参考</th></tr>
+      <tr><td>S1 娱乐新手</td><td>&lt;40</td><td>后段大多数，凭感觉打</td></tr>
+      <tr><td>S2 入门合格</td><td>40–54</td><td>中游（前 40%–60%）</td></tr>
+      <tr><td>S3 业余熟练</td><td>55–69</td><td>前 15%–30%，可超多数纯娱乐玩家</td></tr>
+      <tr><td>S4 业余强手</td><td>70–82</td><td>前 5%–10%，线上微级别盈利候选</td></tr>
+      <tr><td>S5 准职业区间</td><td>83–100</td><td>模拟器内顶尖（不外推中高级真人局）</td></tr></table>`;
     showModal('等级详情',html,'知道了');
   }).catch(()=>showModal('等级详情','数据库不可用，无法读取训练记录。','知道了'));
 }
@@ -1091,6 +1327,7 @@ async function refreshHome(){
   $('#homeAccuracy').textContent=drills.length?Math.round(ok/drills.length*100)+'%':'—';
   const lvInfo=evalLevel(n,layerStats(drills));
   $('#levelPill').textContent=`LV ${lvInfo.lv} · ${LEVEL_NAMES[lvInfo.lv]}`;
+  renderCombatHomeCard(hands,drills,lvInfo);
   checkBackupReminder();
   refreshMathAcc();
 }
@@ -1114,6 +1351,7 @@ function oldCardHTML(c){
 }
 function renderDrillQ(){
   const d=state.drill;if(!d)return;const q=d.set[d.idx];
+  d.qStartAt=Date.now();
   $('#drillProgress').textContent=`${d.idx+1} / ${d.set.length}`;
   const sc=$('#dqScen');
   if(q.scen&&q.scen.hero){
@@ -1143,12 +1381,15 @@ function submitDrill(){
     input=Number(v);
   }
   const g=PokerDrills.grade(q,input);if(g.invalid){toast('请输入有效数字');return;}
+  const elapsed=d.qStartAt?Math.max(100,Date.now()-d.qStartAt):null;
+  const parSec=(MODULES13.find(x=>x.drill===(q.module||d.module))||{}).par||null;
   if(g.correct)d.correct++;
-  try{DB().addDrill({module:q.module||d.module,kind:q.kind,correct:g.correct,input:Number(input),answer:q.answer,
+  try{DB().addDrill({module:q.module||d.module,kind:q.kind,correct:g.correct,input:Number(input),answer:q.answer,timeMs:elapsed,
     question:String(q.question||'').replace(/<[^>]+>/g,'').slice(0,300),
     snap:{module:q.module||d.module,kind:q.kind,question:q.question,answer:q.answer,tolerance:q.tolerance||0,unit:q.unit||'',choices:q.choices||null,explain:q.explain,scen:q.scen||null}}).then(()=>refreshMistakeSummary()).catch(()=>{});}catch(e){}
   const fb=$('#dqFeedback');fb.hidden=false;fb.className='drill-feedback '+(g.correct?'ok':'no');
-  fb.innerHTML=`<div style="font-size:14px;margin-bottom:8px"><b>${g.correct?'✓ 回答正确':'✗ 答错了，来看拆解'}</b>　正确答案：<b class="mono">${q.kind==='choice'?q.choices[q.answer]:q.answer+(q.unit||'')}</b></div>`+formatExplain(q.explain);
+  const timeNote=elapsed?`<span class="muted" style="font-size:12px;margin-left:8px">用时 ${(elapsed/1000).toFixed(1)}s${parSec?`（目标 ≤${parSec}s）`:''}</span>`:'';
+  fb.innerHTML=`<div style="font-size:14px;margin-bottom:8px"><b>${g.correct?'✓ 回答正确':'✗ 答错了，来看拆解'}</b>　正确答案：<b class="mono">${q.kind==='choice'?q.choices[q.answer]:q.answer+(q.unit||'')}</b>${timeNote}</div>`+formatExplain(q.explain);
   $('#dqSubmit').hidden=true;$('#dqNext').hidden=false;
   if(d.idx>=d.set.length-1)$('#dqNext').textContent='查看成绩 →';
 }
@@ -1397,7 +1638,7 @@ async function recordHand(){
     sessionId:state.sessionDbId,handNo:hist.handNo,
     config:{bb:s.bb,sb:s.sb,players:s.players.length,difficulty:s.difficulty,style:s.config?.style},
     heroHole:heroRec.hole,board:hist.board,actions:hist.actions,pot:hist.pot,result:hist.result,
-    heroNet:heroRec.net,heroFolded:heroRec.folded,position:posLabel(s,0),stats,allin,notes,noteDetails
+    heroNet:heroRec.net,heroFolded:heroRec.folded,position:posLabel(s,0),stats,allin,notes,noteDetails,coachMonitored:state.config?.mode==='coach'
   };
   await DB().addHand(rec);
   if(state.sessionDbId!=null){
@@ -1537,7 +1778,12 @@ function renderPersonaProfile(hands,st,drills){
     ['数学基本功',mathScore,acc!=null?`当前训练平均正确率 ${Math.round(acc*100)}%（来自 ${drills.length} 题），这是算清赔率与 EV 的底层发动机。`:'还没有数学训练记录，去「数学训练」刷几组题就能点亮这一项。']
   ];
 
-  const html=`<div class="persona-hero">
+  const lvForCp=evalLevel(hands.length,layerStats(drills)).lv;
+  const cpTop=computeCombatPower(hands,drills,evalLevel(hands.length,layerStats(drills)));
+  const html=`<div class="card" style="margin-bottom:12px;padding:12px 14px;background:rgba(115,183,220,.04);border-color:#33465a">
+      <div class="eyebrow" style="margin-bottom:8px">实战战力量化与真实水平定位</div>
+      ${combatCardInnerHTML(cpTop,lvForCp,false)}
+    </div>`+`<div class="persona-hero">
       <div class="muted" style="font-size:11.5px">你的当前牌桌人格画像 ${sampleNote}</div>
       <div class="persona-title" style="margin-top:6px">${archetype}</div>
       <p style="margin-top:8px;color:#d7dce3;font-size:13px;line-height:1.8">${oneLine}</p>
@@ -1850,19 +2096,20 @@ $('#clearData').addEventListener('click',()=>{
 
 /* ---------- 帮助与初始化 ---------- */
 $('#levelPill').addEventListener('click',showLevelDetail);
+document.addEventListener('click',e=>{const b=e.target.closest('[data-combat-detail]');if(b)showLevelDetail();});
 $('#helpBtn').addEventListener('click',()=>showModal('Poker Math Lab V2.3',
   '<p><b>微课与细拆讲解</b>：13 个模块全部配了短微课（卡片右下角「📖 微课」），做题答完给出「思路 / 计算 / 速记与避坑」三段式细拆讲解，还有错题重练。</p>'
   +'<p><b>数学与逻辑反向核查</b>：已修正组合范围计数、隐含赔率缺口两处出题 bug 与胜率锚点偏差，全部经独立穷举/公式复核。</p>'
   +'<p><b>实战模拟 AI v1.2</b>：识别听牌并半诈唬、按起手牌强度区间入池、位置与多人池修正，可选现金桌自动补码。</p>'
   +'<p><b>人话复盘与画像</b>：数据画像生成玩家风格标签与四维战力分；每张复盘手牌上方都有直接可见的人话点评（该夸还是该改、还是运气）。</p>'
   +'<p><b>数据防丢</b>：默认「合并导入」绝不删旧数据，替换或清空之前系统自动下载备份；支持浏览器持久化存储申请与备份过期提醒。</p>'
-  +'<p><b>等级</b>：LV1–LV5 由「实战手数 + 分层正确率」共同决定并逐级解锁，点击顶部等级胶囊可查看每层数据与下一级门槛。</p>','知道了'
+  +'<p><b>双轨实力</b>：顶部 LV 是「训练等级」（题库正确率+模拟手数，只升不降的徽章）；首页/画像页的「实战战力分」才是按牌桌纪律实时计算的动态实力（带置信区间、真实世界参考分位与名实一致性诊断）。点击等级胶囊查看对照表。</p>','知道了'
 ));
 
 checkDeps();renderModuleTiles();refreshHome();markLessonsSeen();refreshMistakeSummary();
 refreshBackupUI();if(DB()&&DB().requestPersistence)DB().requestPersistence().then(()=>refreshBackupUI());
 if(location.hash&&$('#view-'+location.hash.slice(1)))navigate(location.hash.slice(1));
-window.PokerMathLabUI={navigate,toast,refreshStats,refreshHome,getSession:()=>state.session,downloadBackup};
+window.PokerMathLabUI={navigate,toast,refreshStats,refreshHome,getSession:()=>state.session,downloadBackup,computeCombatPower,evalLevel,COMBAT_TIERS};
 })();
 </script>
 </body>
