@@ -327,6 +327,46 @@ button:disabled{opacity:.36;cursor:not-allowed}
 
 details.pending-box{display:none}
 
+/* 微课与反馈增强 */
+.lesson-link{display:inline-flex;align-items:center;gap:3px;color:var(--orange);border:1px solid rgba(255,158,64,.4);border-radius:999px;padding:3px 9px;font-size:11px;cursor:pointer;background:rgba(255,158,64,.07);white-space:nowrap}
+.lesson-link:hover{background:rgba(255,158,64,.16)}
+.lesson-link.seen{color:var(--green);border-color:rgba(99,199,160,.35);background:rgba(99,199,160,.07)}
+.lesson-goal{color:var(--orange);font-size:13px;font-weight:600;margin:0 0 10px}
+.lesson-sec{margin:12px 0;padding:11px 12px;background:#0e1116;border:1px solid var(--line);border-radius:10px;font-size:13px;line-height:1.8;color:var(--muted)}
+.lesson-sec h4{margin:0 0 6px;font-size:12.5px;color:var(--text)}
+.lesson-formula{font:700 13px/1.7 ui-monospace,monospace;color:var(--text);background:#1a2029;border:1px solid #364152;border-radius:10px;padding:11px 12px;margin:10px 0;word-break:break-word}
+.lesson-cheat{border-left:3px solid var(--orange);background:rgba(255,158,64,.08);padding:10px 12px;border-radius:0 9px 9px 0;font-size:12.5px;line-height:1.7;margin-top:12px}
+.fb-line{margin-bottom:8px;line-height:1.75;font-size:12.5px;color:#d5dbe3}
+.fb-line:last-child{margin-bottom:0}
+.fb-tag{color:var(--orange);font-weight:700;margin-right:4px}
+.drill-header-tools{display:flex;align-items:center;gap:8px}
+.lesson-open-inline{padding:4px 10px;font-size:11px;min-height:30px}
+.tool-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
+
+/* 人物画像与战力画像 */
+.persona-hero{border:1px solid #33465a;background:linear-gradient(135deg,rgba(115,183,220,.1),rgba(255,158,64,.06));border-radius:12px;padding:14px 16px;margin-bottom:14px}
+.persona-title{font-size:18px;font-weight:800;color:var(--text);margin-bottom:4px}
+.persona-tags{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.persona-tag{border:1px solid var(--line-strong);border-radius:999px;padding:3px 10px;font-size:11.5px;color:var(--orange);background:rgba(255,158,64,.06)}
+.power-item{margin:10px 0}
+.power-head{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;margin-bottom:4px}
+.power-head b{color:var(--text)}
+.power-bar{height:8px;border-radius:99px;background:#0d1014;overflow:hidden;border:1px solid var(--line)}
+.power-fill{height:100%;border-radius:99px;background:linear-gradient(90deg,#d9772b,var(--orange));transition:width .4s}
+.power-note{font-size:11.5px;color:var(--muted);line-height:1.6;margin-top:3px}
+
+/* 单局人话点评（默认可见，不藏在折叠里） */
+.plain-notes{margin:10px 0 2px;display:flex;flex-direction:column;gap:6px}
+.plain-note{border-left:3px solid var(--blue);background:rgba(115,183,220,.06);padding:8px 11px;border-radius:0 8px 8px 0;font-size:12px;line-height:1.65;color:#cfd6de}
+.plain-note.good{border-color:var(--green);background:rgba(99,199,160,.08)}
+.plain-note.warn{border-color:var(--red);background:rgba(229,115,108,.08)}
+.plain-note.luck{border-color:var(--yellow);background:rgba(224,189,98,.08)}
+.plain-note b{color:var(--text);margin-right:4px}
+
+/* 备份提醒 */
+.backup-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:16px}
+.safety-kv{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--muted)}
+
 /* 移动端底部导航、Toast、弹窗 */
 .bottom-nav{display:none}
 .toast{
@@ -439,7 +479,7 @@ details.pending-box{display:none}
     </div>
   </div>
   <div class="top-actions">
-    <span class="pill">ENGINE v1.1 · LOCAL</span>
+    <span class="pill">ENGINE v1.2 · LOCAL</span>
     <span class="pill" id="levelPill" style="cursor:pointer" title="点击查看等级详情">LV 1 · 入门</span>
     <button class="icon-btn" id="helpBtn" aria-label="帮助">?</button>
   </div>
@@ -465,7 +505,12 @@ details.pending-box{display:none}
           <h1>把每一次决策，变成可验证的优势。</h1>
           <p>数学训练 · 现金桌模拟 · 决策复盘 · 位置与漏洞画像</p>
         </div>
-        <div class="hero-side">ENGINE v1.1 · DB schema v1<br>OFFLINE-FIRST WORKSPACE</div>
+        <div class="hero-side">ENGINE v1.2 · DB schema v1<br>OFFLINE-FIRST WORKSPACE</div>
+      </div>
+
+      <div class="notice backup-banner" id="backupBanner" style="display:none">
+        <span id="backupBannerText">你已有本地训练数据，建议导出一份备份文件以防浏览器清理。</span>
+        <button class="btn small" id="backupNowBtn">立即下载备份</button>
       </div>
 
       <div class="grid">
@@ -501,15 +546,20 @@ details.pending-box{display:none}
         <div>
           <div class="eyebrow">MATHEMATICAL EDGE</div>
           <h1>数学训练</h1>
-          <p>13 个训练模块全部解锁：基础层 5 · 修正层 4 · 博弈层 4，原题库引擎实时出题判分，成绩自动写入本地数据库。</p>
+          <p>13 个模块全部配齐「微课讲解 + 细拆解析 + 错题重练」：基础层 5 · 修正层 4 · 博弈层 4。<span id="lessonProgressText" class="orange mono"></span></p>
         </div>
         <div class="hero-actions"><button class="btn secondary" id="backHomeMath">← 返回大厅</button></div>
+      </div>
+
+      <div class="tool-bar">
+        <div class="muted" style="font-size:12.5px">建议顺序：先看模块卡片的「微课」→ 再练 10 题 → 答错看三段式细拆讲解。</div>
+        <button class="btn secondary small" id="reviewMistakesBtn">错题重练（<span id="mistakeCount">0</span>）</button>
       </div>
 
       <div class="grid" id="mathModules"></div>
 
       <div class="card span-12" id="drillBox" style="margin-top:16px" hidden>
-        <div class="section-head"><h2 id="drillTitle">训练</h2><span id="drillProgress">1 / 10</span></div>
+        <div class="section-head"><h2 id="drillTitle">训练</h2><div class="drill-header-tools"><button class="btn subtle lesson-open-inline" id="drillLessonBtn">📖 看本课微课</button><span id="drillProgress">1 / 10</span></div></div>
         <div id="dqScen" hidden></div>
         <div class="drill-q" id="dqText"></div>
         <div id="dqAnswerArea"></div>
@@ -555,6 +605,7 @@ details.pending-box{display:none}
             <div class="field"><label>盲注结构（BB）</label><div style="display:flex;gap:8px"><input id="sb" type="number" min="0.01" step="0.01" value="0.5" aria-label="小盲注"><input id="bb" type="number" min="0.02" step="0.01" value="1" aria-label="大盲注"></div></div>
             <div class="field"><label for="opponentStyle">对手风格</label><select id="opponentStyle"><option value="mixed">混合风格（推荐）</option><option value="tag">TAG · 紧凶</option><option value="lag">LAG · 松凶</option><option value="nit">Nit · 极紧</option><option value="station">Calling Station · 跟注站</option><option value="passive">Loose Passive · 松弱</option></select></div>
             <div class="field"><label for="mode">训练模式</label><select id="mode"><option value="pure">纯实战 · 结束后复盘</option><option value="coach" selected>教练模式 · 决策点显示赔率与权益</option></select></div>
+            <div class="field"><label for="rebuy">输光自动补码（现金桌规则）</label><select id="rebuy"><option value="1" selected>开启 · 对手破产自动补回初始底筹</option><option value="0">关闭 · 锦标赛式淘汰（输光离场）</option></select></div>
           </div>
           <div class="setup-actions">
             <button class="btn subtle" id="randomConfig">随机配置</button>
@@ -575,7 +626,7 @@ details.pending-box{display:none}
               <button class="choice" data-focus="position">位置意识</button>
             </div>
           </div>
-          <div class="notice" style="margin-top:16px">所有对手策略为启发式基线（heuristic baseline），不是 GTO 求解器输出；教练面板的权益为对随机范围的 Monte Carlo 估算。</div>
+          <div class="notice" style="margin-top:16px">对手 AI v1.2 升级：按起手牌强度区间选牌、识别同花/顺子听牌并做半诈唬、考虑位置松紧与多人底池折扣——不再是只会“空气全弃、成牌死跟”的旧机器人。仍属启发式策略，不代表 GTO 求解器输出。</div>
           <div style="margin-top:16px">
             <div class="eyebrow">MODEL INTEGRITY</div>
             <p style="margin-top:6px">SPR 已按有效筹码（Effective Stack）口径计算；权益与 EV 均标注计算假设。</p>
@@ -685,6 +736,11 @@ details.pending-box{display:none}
         <div class="card kpi-card span-3"><div class="eyebrow">BB / 100</div><div class="metric" id="statRate">—</div><p>≥100 手才展示</p></div>
         <div class="card kpi-card span-3"><div class="eyebrow">ALL-IN EV 偏差</div><div class="metric" id="statEV">—</div><p>实际 − 期望（运气）</p></div>
 
+        <div class="card span-12" id="personaCard">
+          <div class="section-head"><h2>人物画像 &amp; 战力画像</h2><span>IN PLAIN LANGUAGE</span></div>
+          <div id="personaWrap"><div class="empty">完成实战模拟后，这里会用“人话”告诉你你是什么风格的玩家、强在哪、漏在哪。</div></div>
+        </div>
+
         <div class="card span-7">
           <div class="section-head"><h2>核心技术指标</h2><span>OPPORTUNITY-BASED</span></div>
           <div class="table-scroll">
@@ -713,14 +769,20 @@ details.pending-box{display:none}
         </div>
 
         <div class="card span-12">
-          <div class="section-head"><h2>数据管理</h2><span>INDEXEDDB · schema v1</span></div>
-          <p>牌局与训练数据保存在浏览器 IndexedDB 中，刷新不丢失。导出文件含全部 Session、手牌与训练记录。</p>
+          <div class="section-head"><h2>数据保护与备份</h2><span>INDEXEDDB · schema v1</span></div>
+          <div class="safety-kv"><span>防系统自动清理保护</span><b id="persistStatus">检测中…</b></div>
+          <div class="safety-kv"><span>上次导出备份</span><b id="lastBackupInfo">从未备份</b></div>
+          <p style="margin-top:12px">所有手牌与训练记录保存在本机浏览器 IndexedDB 中，更新网页不会删除它们。但清除浏览器数据、换设备或手机系统清理存储仍可能丢失数据——<b>最稳妥的办法是定期导出 JSON 备份</b>。</p>
           <div class="choice-row" style="margin-top:14px">
-            <button class="btn secondary small" id="exportData">导出全部数据</button>
-            <button class="btn subtle small" id="importData">导入 JSON</button>
-            <button class="btn danger small" id="clearData">清空全部数据</button>
+            <button class="btn small" id="exportData">⬇ 立即导出完整备份</button>
+            <button class="btn secondary small" id="exportPickerBtn" hidden>另存到指定位置（可选）</button>
+            <button class="btn secondary small" id="importMergeBtn">合并导入（推荐 · 不删旧数据）</button>
+            <button class="btn subtle small" id="importReplaceBtn">全量替换导入（先自动备份）</button>
+            <button class="btn subtle small" id="persistBtn">开启防清理保护</button>
+            <button class="btn danger small" id="clearData">清空全部数据（先自动备份）</button>
             <input type="file" id="importFile" accept="application/json" hidden>
           </div>
+          <p class="muted" style="margin-top:12px;font-size:11.5px">合并导入：把备份里的新记录并入现有数据，按时间/内容自动去重，原有记录一条不动。全量替换导入：会先用系统下载一份当前数据的完整备份文件，再用备份文件覆盖恢复（单事务原子操作，出错自动回滚）。</p>
         </div>
       </div>
     </section>
@@ -731,7 +793,7 @@ details.pending-box{display:none}
         <div>
           <div class="eyebrow">HAND HISTORY & REVIEW</div>
           <h1>牌局复盘</h1>
-          <p>每个关键节点保留当时信息，不以摊牌结果倒推决策质量。</p>
+          <p>每张卡片上方的彩色短评就是“人话点评”：哪些该夸、哪些打法有问题、哪些纯粹是运气。</p>
         </div>
         <div class="hero-actions"><button class="btn secondary" data-go="stats">查看数据画像</button></div>
       </div>
@@ -781,6 +843,7 @@ details.pending-box{display:none}
 <script src="db.js"></script>
 <script src="drill-engine.js"></script>
 <script src="math-drills.js"></script>
+<script src="drill-lessons.js"></script>
 <script>
 /* Poker Math Lab V2.2 — Application Layer */
 (()=>{'use strict';
@@ -790,7 +853,7 @@ const G=()=>window.PokerGameEngine,M=()=>window.PokerMathEngine,DB=()=>window.Po
 const state={
   view:'home',focus:'balanced',config:null,session:null,sessionDbId:null,
   handSnap:null,recordedHand:0,modalReturn:null,drill:null,coach:null,
-  coachReqId:0,pendingNotes:[],sessionEndShown:false,reviewFilter:'all',cachedHands:[]
+  coachReqId:0,pendingNotes:[],pendingNoteMeta:[],sessionEndShown:false,reviewFilter:'all',cachedHands:[]
 };
 
 /* 13 个训练模块全部来自原题库（drill-engine.js），经 math-drills.js 适配 */
@@ -806,6 +869,7 @@ function checkDeps(){
   if(!window.PokerDB)missing.push('db.js');
   if(!window.PokerEngine)missing.push('drill-engine.js');
   if(!window.PokerDrills)missing.push('math-drills.js');
+  if(!window.PokerLessons)missing.push('drill-lessons.js');
   if(missing.length){
     const b=$('#envBanner');
     b.innerHTML=`<b>依赖模块未加载：</b>${missing.join('、')}。请确认同目录下存在对应 JS 文件后刷新页面。`;
@@ -815,8 +879,9 @@ function checkDeps(){
 
 /* ---------- 基础交互 ---------- */
 function toast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),2400);}
-function showModal(title,body,confirmText='确定',onConfirm=null){
+function showModal(title,body,confirmText='确定',onConfirm=null,cancelText='取消'){
   $('#modalTitle').textContent=title;$('#modalBody').innerHTML=body;$('#modalConfirm').textContent=confirmText;
+  $('#modalCancel').textContent=cancelText;$('#modalCancel').style.display=cancelText?'':'none';
   state.modalReturn=onConfirm;$('#modal').classList.add('open');document.body.style.overflow='hidden';
 }
 function closeModal(){$('#modal').classList.remove('open');document.body.style.overflow='';state.modalReturn=null;}
@@ -870,7 +935,7 @@ const pct=x=>(x*100).toFixed(1)+'%';
 /* ---------- 模块卡片（消除重复 ID & 修复大厅跳转） ---------- */
 function renderModuleTiles(){
   const html=MODULES13.map((m,i)=>{
-    return `<button class="card tile span-4" data-module="${i}"><div class="tile-top"><div class="tile-icon">${m.num}</div><span class="tag">${TIER_LABELS[m.tier]}</span></div><strong>${m.name}</strong><div class="desc">实时出题 · 自动判分 · 目标均时 ≤${m.par}s</div><div class="tile-foot"><span data-acc="${i}">未开始</span><span>开始 →</span></div></button>`;
+    return `<button class="card tile span-4" data-module="${i}"><div class="tile-top"><div class="tile-icon">${m.num}</div><span class="tag">${TIER_LABELS[m.tier]}</span></div><strong>${m.name}</strong><div class="desc">微课讲解 + 实时出题判分 · 目标均时 ≤${m.par}s</div><div class="tile-foot" style="flex-wrap:wrap"><span data-acc="${i}">未开始</span><span class="lesson-link" role="button" tabindex="0" data-lesson="${i}" title="查看本模块微课">📖 微课</span><span>开始 →</span></div></button>`;
   }).join('');
   $('#moduleTiles').innerHTML=html;
   $('#mathModules').innerHTML=html;
@@ -886,6 +951,81 @@ async function refreshMathAcc(){
   });
   const total=drills.length,ok=drills.filter(d=>d.correct).length;
   $('#homeAccuracy').textContent=total?Math.round(ok/total*100)+'%':'—';
+  markLessonsSeen();refreshMistakeSummary(drills);
+}
+
+/* ---------- 微课与错题重练 ---------- */
+function getSeenLessons(){try{return JSON.parse(localStorage.getItem('pml_lessons_seen')||'[]');}catch(e){return [];}}
+function markLessonSeen(id){
+  const arr=getSeenLessons();if(!arr.includes(id)){arr.push(id);try{localStorage.setItem('pml_lessons_seen',JSON.stringify(arr));}catch(e){}}
+  markLessonsSeen();
+}
+function markLessonsSeen(){
+  const seen=getSeenLessons();
+  $$('[data-lesson]').forEach(el=>{
+    const m=MODULES13[Number(el.dataset.lesson)];
+    if(m)el.classList.toggle('seen',seen.includes(m.drill));
+  });
+  const lp=$('#lessonProgressText');
+  if(lp)lp.textContent=`已学微课 ${seen.filter(id=>MODULES13.some(m=>m.drill===id)).length} / 13`;
+}
+function lessonHTML(l){
+  return `<p class="lesson-goal">🎯 本课目标：${l.goal}</p>`
+    +`<p style="font-size:13px;color:var(--muted);line-height:1.8">${l.intro}</p>`
+    +`<div class="lesson-formula">${l.formula}</div>`
+    +`<p style="font-size:12px;color:var(--faint);line-height:1.7">${l.formulaNote}</p>`
+    +`<div class="lesson-sec"><h4>🧮 带具体数字的完整案例</h4><div style="line-height:1.8">${l.example}</div></div>`
+    +`<div class="lesson-sec" style="border-color:#5d2e2e;background:#1c1214"><h4 style="color:#f0b1ab">⚠ 最容易踩的坑</h4><ul style="margin:4px 0 0;padding-left:18px;color:#e8c7c4;font-size:12.5px;line-height:1.8">${l.pitfalls.map(x=>`<li>${x}</li>`).join('')}</ul></div>`
+    +`<div class="lesson-cheat"><b>📌 速记卡：</b>${l.cheat}</div>`;
+}
+function openLessonByIndex(idx,fromDrill=false){
+  const m=MODULES13[idx];if(!m||!m.drill)return;
+  const l=window.PokerLessons&&PokerLessons.getById(m.drill);
+  if(!l){toast('微课内容加载中，请确认 drill-lessons.js 已加载');return;}
+  markLessonSeen(m.drill);
+  if(fromDrill){
+    showModal('微课 · '+l.title,lessonHTML(l),'看完，继续做题 →',null,'关闭');
+  }else{
+    showModal('微课 · '+l.title,lessonHTML(l),'学完，开始 10 题练习 →',()=>startDrill(idx),'关闭');
+  }
+}
+function openDrillLesson(){
+  const d=state.drill;if(!d||!window.PokerLessons){toast('当前为错题重练或题库未加载，可直接查看下方解析');return;}
+  const l=PokerLessons.getById(d.module);
+  if(!l){toast('错题重练暂无对应微课');return;}
+  openLessonByIndex(MODULES13.findIndex(x=>x.drill===d.module),true);
+}
+function formatExplain(html){
+  const s=String(html||'').replace(/【([^】]+)】/g,'<span class="fb-tag">【$1】</span>');
+  return s.split('<br>').map(x=>x.trim()).filter(Boolean).map(x=>`<div class="fb-line">${x}</div>`).join('');
+}
+async function refreshMistakeSummary(drillsArg){
+  let drills=drillsArg;
+  if(!drills){try{if(DB())drills=await DB().listDrills();}catch(e){drills=[];}}
+  drills=drills||[];
+  const wrong=drills.filter(d=>!d.correct&&d.snap);
+  const uniq=new Set(wrong.map(d=>d.question||JSON.stringify(d.snap&&d.snap.question)));
+  const mc=$('#mistakeCount');if(mc)mc.textContent=uniq.size;
+  const btn=$('#reviewMistakesBtn');if(btn)btn.textContent=uniq.size?`错题重练（${uniq.size}）`:'错题重练（0）';
+}
+async function startMistakeReview(){
+  if(!DB()){toast('数据库不可用');return;}
+  const drills=await DB().listDrills();
+  const wrong=drills.filter(d=>!d.correct&&d.snap).sort((a,b)=>(b.ts||0)-(a.ts||0));
+  const seen=new Set(),items=[];
+  for(const w of wrong){
+    const k=w.question||w.snap.question;
+    if(seen.has(k))continue;seen.add(k);
+    const q=Object.assign({},w.snap);
+    if(!q.module)q.module=w.module;
+    items.push(q);
+    if(items.length>=20)break;
+  }
+  if(!items.length){toast('目前没有错题记录，继续保持！');return;}
+  state.drill={module:'mistake',name:`错题重练（${items.length} 题）`,set:items,idx:0,correct:0,done:false};
+  $('#drillBox').hidden=false;$('#drillTitle').textContent=state.drill.name;$('#dqNext').textContent='下一题 →';
+  renderDrillQ();
+  setTimeout(()=>$('#drillBox').scrollIntoView({behavior:'smooth',block:'start'}),60);
 }
 
 /* ---------- 等级体系：实战手数 + 分层正确率门槛（逐级解锁，不可跳级） ---------- */
@@ -951,6 +1091,7 @@ async function refreshHome(){
   $('#homeAccuracy').textContent=drills.length?Math.round(ok/drills.length*100)+'%':'—';
   const lvInfo=evalLevel(n,layerStats(drills));
   $('#levelPill').textContent=`LV ${lvInfo.lv} · ${LEVEL_NAMES[lvInfo.lv]}`;
+  checkBackupReminder();
   refreshMathAcc();
 }
 
@@ -959,7 +1100,7 @@ function startDrill(idx){
   if(!window.PokerDrills){toast('练习题库 math-drills.js 未加载');return;}
   const m=MODULES13[idx];if(!m||!m.drill)return;
   if(state.view!=='math')navigate('math');
-  state.drill={module:m.drill,name:m.name,set:PokerDrills.makeSet(m.drill,10),idx:0,correct:0,done:false};
+  state.drill={module:m.drill,name:m.name,set:PokerDrills.makeSet(m.drill,10).map(q=>(q.module?Object.assign({},q,{module:q.module}):Object.assign({},q,{module:m.drill}))),idx:0,correct:0,done:false};
   $('#drillBox').hidden=false;$('#drillTitle').textContent=m.name;$('#dqNext').textContent='下一题 →';
   renderDrillQ();
   setTimeout(()=>$('#drillBox').scrollIntoView({behavior:'smooth',block:'start'}),60);
@@ -1003,9 +1144,11 @@ function submitDrill(){
   }
   const g=PokerDrills.grade(q,input);if(g.invalid){toast('请输入有效数字');return;}
   if(g.correct)d.correct++;
-  try{DB().addDrill({module:d.module,kind:q.kind,correct:g.correct,input:Number(input),answer:q.answer});}catch(e){}
+  try{DB().addDrill({module:q.module||d.module,kind:q.kind,correct:g.correct,input:Number(input),answer:q.answer,
+    question:String(q.question||'').replace(/<[^>]+>/g,'').slice(0,300),
+    snap:{module:q.module||d.module,kind:q.kind,question:q.question,answer:q.answer,tolerance:q.tolerance||0,unit:q.unit||'',choices:q.choices||null,explain:q.explain,scen:q.scen||null}}).then(()=>refreshMistakeSummary()).catch(()=>{});}catch(e){}
   const fb=$('#dqFeedback');fb.hidden=false;fb.className='drill-feedback '+(g.correct?'ok':'no');
-  fb.innerHTML=`<b>${g.correct?'✓ 正确':'✗ 错误'}</b>　正确答案：<b>${q.kind==='choice'?q.choices[q.answer]:q.answer+(q.unit||'')}</b><br>${q.explain}`;
+  fb.innerHTML=`<div style="font-size:14px;margin-bottom:8px"><b>${g.correct?'✓ 回答正确':'✗ 答错了，来看拆解'}</b>　正确答案：<b class="mono">${q.kind==='choice'?q.choices[q.answer]:q.answer+(q.unit||'')}</b></div>`+formatExplain(q.explain);
   $('#dqSubmit').hidden=true;$('#dqNext').hidden=false;
   if(d.idx>=d.set.length-1)$('#dqNext').textContent='查看成绩 →';
 }
@@ -1015,15 +1158,22 @@ function nextDrill(){
     const score=d.correct;
     $('#dqText').innerHTML=`本组完成：<b class="mono" style="font-size:24px">${score} / ${d.set.length}</b>　正确率 ${Math.round(score/d.set.length*100)}%`;
     $('#dqAnswerArea').innerHTML='';$('#dqFeedback').hidden=true;$('#dqNext').hidden=true;$('#dqSubmit').hidden=true;
-    $('#drillProgress').textContent='已完成';state.drill=null;refreshMathAcc();return;
+    $('#drillProgress').textContent='已完成';state.drill=null;refreshMathAcc();refreshHome();return;
   }
   d.idx++;renderDrillQ();
 }
 $('#dqSubmit').addEventListener('click',submitDrill);
 $('#dqNext').addEventListener('click',nextDrill);
 $('#dqQuit').addEventListener('click',()=>{state.drill=null;$('#drillBox').hidden=true;refreshMathAcc();});
-$('#moduleTiles').addEventListener('click',e=>{const b=e.target.closest('[data-module]');if(b&&!b.disabled)startDrill(Number(b.dataset.module));});
-$('#mathModules').addEventListener('click',e=>{const b=e.target.closest('[data-module]');if(b&&!b.disabled)startDrill(Number(b.dataset.module));});
+function onModuleTileClick(e){
+  const lb=e.target.closest('[data-lesson]');
+  if(lb){e.preventDefault();e.stopPropagation();openLessonByIndex(Number(lb.dataset.lesson));return;}
+  const b=e.target.closest('[data-module]');if(b&&!b.disabled)startDrill(Number(b.dataset.module));
+}
+$('#moduleTiles').addEventListener('click',onModuleTileClick);
+$('#mathModules').addEventListener('click',onModuleTileClick);
+$('#reviewMistakesBtn').addEventListener('click',startMistakeReview);
+$('#drillLessonBtn').addEventListener('click',openDrillLesson);
 
 /* ---------- 牌桌配置 ---------- */
 $('#stack').addEventListener('change',()=>$('#customStackWrap').hidden=$('#stack').value!=='custom');
@@ -1042,11 +1192,11 @@ $('#startBattle').addEventListener('click',async()=>{
   if(!(sb>0&&bb>0&&sb<bb)){toast('盲注设置无效：要求 0 < SB < BB');return;}
   const stack=$('#stack').value==='custom'?Number($('#customStack').value):Number($('#stack').value);
   if(!(stack>=10&&stack<=1000)){toast('底筹必须在 10–1000 BB 之间');return;}
-  state.config={stack,players:Number($('#players').value),difficulty:$('#difficulty').value,hands:Number($('#sessionHands').value),sb,bb,style:$('#opponentStyle').value,mode:$('#mode').value,focus:state.focus};
+  state.config={stack,players:Number($('#players').value),difficulty:$('#difficulty').value,hands:Number($('#sessionHands').value),sb,bb,style:$('#opponentStyle').value,mode:$('#mode').value,focus:state.focus,rebuy:$('#rebuy').value==='1'};
   try{state.session=G().createSession(state.config);}catch(err){toast('牌局引擎启动失败：'+err.message);return;}
-  state.recordedHand=0;state.pendingNotes=[];state.sessionEndShown=false;
+  state.recordedHand=0;state.pendingNotes=[];state.pendingNoteMeta=[];state.sessionEndShown=false;
   try{state.sessionDbId=await DB().addSession({config:state.config});}catch(e){state.sessionDbId=null;}
-  $('#tableSubtitle').textContent=`${stack} BB · ${state.config.players+1}-MAX · ${state.config.difficulty.toUpperCase()} · ${state.config.hands||'∞'} HANDS · 启发式AI`;
+  $('#tableSubtitle').textContent=`${stack} BB · ${state.config.players+1}-MAX · ${state.config.difficulty.toUpperCase()} · ${state.config.hands||'∞'} HANDS · AI v1.2 启发式${state.config.rebuy?' · 自动补码':''}`;
   snapshotHand();navigate('table');renderTable();
 });
 function snapshotHand(){
@@ -1117,7 +1267,7 @@ function renderTable(){
   const notice=$('#tableNotice');
   if(s.status==='hand-complete'){
     const r=s.lastResult;const names=r.winnerIds.map(id=>id===0?'你':`对手 ${id}`).join('、');
-    notice.textContent=`本手结束：${names} 赢得 ${fmt(r.pot)} BB${r.uncontested?'（对手弃牌）':'（摊牌）'}。你的净盈亏：${fmt(hero.stack-state.handSnap.startStacks[0])} BB。`;
+    notice.textContent=`本手结束：${names} 赢得 ${fmt(r.pot)} BB${r.uncontested?'（对手弃牌）':'（摊牌）'}。你的净盈亏：${fmt(hero.stack-(state.handSnap?state.handSnap.startStacks[0]:hero.stack))} BB。`;
     if(hero.stack<=0)notice.textContent+=' 你已淘汰，可退出牌桌查看复盘。';
   }else if(s.status==='session-complete')notice.textContent='Session 已完成。可退出查看训练数据。';
   else if(heroToAct())notice.textContent=`轮到你行动${call>0?`，需跟注 ${fmt(call)} BB`:''}。对手为启发式 AI（非 GTO）。`;
@@ -1228,7 +1378,7 @@ function deriveHeroStats(s,hist){
 async function recordHand(){
   const s=state.session;const hist=s.handHistory[s.handHistory.length-1];if(!hist)return;
   const heroRec=hist.players.find(p=>p.id===0);const stats=deriveHeroStats(s,hist);
-  const notes=[...state.pendingNotes];state.pendingNotes=[];
+  const notes=[...state.pendingNotes];const noteDetails=[...state.pendingNoteMeta];state.pendingNotes=[];state.pendingNoteMeta=[];
   let allin=null;const heroHole=heroRec.hole.map(id=>cardObj(id));
   const aiIdx=hist.actions.findIndex(a=>a.playerId===0&&a.action==='ALL-IN');
   if(aiIdx>=0){
@@ -1247,7 +1397,7 @@ async function recordHand(){
     sessionId:state.sessionDbId,handNo:hist.handNo,
     config:{bb:s.bb,sb:s.sb,players:s.players.length,difficulty:s.difficulty,style:s.config?.style},
     heroHole:heroRec.hole,board:hist.board,actions:hist.actions,pot:hist.pot,result:hist.result,
-    heroNet:heroRec.net,heroFolded:heroRec.folded,position:posLabel(s,0),stats,allin,notes
+    heroNet:heroRec.net,heroFolded:heroRec.folded,position:posLabel(s,0),stats,allin,notes,noteDetails
   };
   await DB().addHand(rec);
   if(state.sessionDbId!=null){
@@ -1265,8 +1415,8 @@ function executeAction(a){
   const amount=Number($('#betSlider').value);
   if(state.config?.mode==='coach'&&state.coach&&(a==='CALL'||a==='FOLD')&&state.coach.need!=null&&state.coach.eq!=null){
     const edge=state.coach.eq-state.coach.need;
-    if(a==='CALL'&&edge<-0.03)state.pendingNotes.push(`教练备注：${STREET_CN[s.street]}面对 ${fmt(state.coach.call)} BB 跟注额，估算权益 ${pct(state.coach.eq)} 低于所需 ${pct(state.coach.need)}，本次跟注为负 EV（对随机范围估算基准）。`);
-    if(a==='FOLD'&&edge>0.10)state.pendingNotes.push(`教练备注：${STREET_CN[s.street]}弃牌时估算权益 ${pct(state.coach.eq)} 明显高于所需 ${pct(state.coach.need)}，可能过度弃牌（对随机范围估算基准）。`);
+    if(a==='CALL'&&edge<-0.03){state.pendingNotes.push(`教练备注：${STREET_CN[s.street]}面对 ${fmt(state.coach.call)} BB 跟注额，估算权益 ${pct(state.coach.eq)} 低于所需 ${pct(state.coach.need)}，本次跟注为负 EV（对随机范围估算基准）。`);state.pendingNoteMeta.push({kind:'negEV',street:s.street,est:state.coach.eq,need:state.coach.need});}
+    if(a==='FOLD'&&edge>0.10){state.pendingNotes.push(`教练备注：${STREET_CN[s.street]}弃牌时估算权益 ${pct(state.coach.eq)} 明显高于所需 ${pct(state.coach.need)}，可能过度弃牌（对随机范围估算基准）。`);state.pendingNoteMeta.push({kind:'overFold',street:s.street,est:state.coach.eq,need:state.coach.need});}
   }
   try{const result=G().act(s,a,{amount});if(result&&result.message)toast(result.message);}
   catch(err){toast('非法行动：'+err.message);}
@@ -1285,7 +1435,7 @@ $$('[data-size]').forEach(b=>b.addEventListener('click',()=>{
 $('#nextHand').addEventListener('click',()=>{
   const s=state.session;if(!s)return;
   if(s.players[0].stack<=0){toast('你已淘汰，请退出牌桌查看复盘');return;}
-  try{G().nextHand(s);state.pendingNotes=[];snapshotHand();renderTable();}catch(e){toast(e.message);}
+  try{G().nextHand(s);state.pendingNotes=[];state.pendingNoteMeta=[];snapshotHand();renderTable();}catch(e){toast(e.message);}
 });
 $('#exitBattle').addEventListener('click',()=>showModal('退出牌桌？','进行中的 Session 数据（已完成的每手牌）已保存在本地数据库；未完成的当前手不会被记录。','退出',()=>{state.session=null;navigate('setup');}));
 
@@ -1334,6 +1484,117 @@ async function refreshStats(){
   }else $('#statEV').textContent='—';
   renderLeaks(hands,{vpip,pfr,tb,wtsd,wsd,ag,pa,n});
   renderPositionStats(hands);
+  let drills=[];try{if(DB())drills=await DB().listDrills();}catch(e){}
+  renderPersonaProfile(hands,{vpip,pfr,tb,wtsd,wsd,ag,pa,n,saw:hands.reduce((x,h)=>x+(h.stats?.sawFlop||0),0)},drills);
+}
+
+/* ---------- 人物画像 & 战力画像（说人话） ---------- */
+function clamp(x,a,b){return Math.max(a,Math.min(b,x));}
+function renderPersonaProfile(hands,st,drills){
+  const box=$('#personaWrap');if(!box)return;
+  if(!st.n){
+    box.innerHTML='<div class="empty">还没有实战模拟数据。先去「实战模拟」打一局（哪怕 20 手），这里就会生成你的人话画像。</div>';
+    return;
+  }
+  const vp=st.vpip||0,pf=st.pfr||0,ratioPF=vp>0?pf/vp:0,af=st.pa>0?st.ag/st.pa:(st.ag>0?5:0),wtsd=st.wtsd||0,wsd=st.wsd;
+  let archetype='',oneLine='';
+  if(vp<0.15){archetype='🪨 紧石头型（Nit 倾向）';oneLine='你入池极少，只挑最好的牌上桌。不容易亏大钱，但对手稍微观察几圈就会发现你只玩大牌，拿不到额外支付。';}
+  else if(vp<0.3&&ratioPF>=0.65){archetype='🎯 紧凶狙击手（TAG 型）';oneLine='你的入池范围适中而且以主动加注为主，是职业牌手最常用的健康骨架。保持赔率纪律，避免无谓的大底池摊牌就能稳定盈利。';}
+  else if(vp<0.3){archetype='🛡 稳健但偏被动';oneLine='入池范围不算宽，但很多时候是跟着别人走（跟注多于加注）。试着在拿到好位置和好牌时自己先开枪，把主动权抢过来。';}
+  else if(vp<0.42&&af>=1.3){archetype='🔥 松凶行动派（LAG 倾向）';oneLine='你入池偏宽、攻击性很强，能给对手施压。风险在于遇到更会打的人或紧手范围时，宽范围容易被反制——多用位置和小尺度下注控风险。';}
+  else if(vp>=0.42&&af<1.2){archetype='🚰 跟注站倾向（危险信号）';oneLine='你往底池投钱的次数太多，而且主要是“跟”而不是“打”。这种打法在运气不好时会持续大出血——第一件事是把翻前入池率压回 28% 以下。';}
+  else{archetype='🌪 超宽高频玩家';oneLine='你几乎什么牌都想玩。偶尔能靠气势赢大底池，但长期会被纪律严明的对手围猎。先练“翻前直接扔掉最差的一半牌”。';}
+  const tags=[archetype];
+  if(ratioPF<0.45&&vp>=0.15)tags.push('跛入/跟注偏多');
+  if(wtsd>0.38)tags.push('摊牌太勤（爱看到底）');
+  if(wtsd<0.2&&st.saw>0)tags.push('翻后容易放弃');
+  if(st.pa>0&&af>2.2)tags.push('攻击频率高');
+
+  // 位置维度人话
+  const posMap={};
+  for(const h of hands){const p=h.position||'—';posMap[p]=posMap[p]||{n:0,net:0};posMap[p].n++;posMap[p].net+=Number(h.heroNet)||0;}
+  const posArr=Object.entries(posMap).filter(([,v])=>v.n>=5);
+  let posLine='';
+  if(posArr.length>=2){
+    posArr.sort((a,b)=>b[1].net-a[1].net);
+    const best=posArr[0],worst=posArr[posArr.length-1];
+    posLine=`位置上看：你在 <b>${best[0]}</b> 位赚得最多（${best[1].net>=0?'+':''}${fmt(best[1].net,1)} BB，${best[1].n} 手），在 <b>${worst[0]}</b> 位压力最大（${worst[1].net>=0?'+':''}${fmt(worst[1].net,1)} BB，${worst[1].n} 手）。${worst[0]==='BB'||worst[0]==='SB'?'盲注位天然被挤压，适度收紧盲位防守范围通常最止血。':'可以回看该位置的复盘手牌，找出是不是入池或跟注太宽。'}`;
+  }
+
+  // 战力四维分（启发式评分，明确说明算法）
+  const pDisc=vp>0?clamp(Math.round(100-Math.abs(vp-0.25)*220-Math.max(0,0.65-ratioPF)*90),5,100):null;
+  const pAgg=st.pa>0?clamp(Math.round(100-Math.abs(af-2.0)*28),10,100):null;
+  const pSds=wsd!=null&&wtsd>0?clamp(Math.round(100-Math.abs(wtsd-0.28)*260-Math.max(0,0.5-wsd)*120),5,100):null;
+  const okCount=drills.filter(d=>d.correct).length;
+  const acc=drills.length?okCount/drills.length:null;
+  const mathScore=acc!=null?clamp(Math.round(acc*100+Math.min(8,new Set(drills.map(d=>d.module)).size*0.6)),0,100):null;
+  const sampleNote=st.n<30?`（目前只有 <b>${st.n}</b> 手样本，不足 30 手，以下评分只是初步轮廓，多打几局会更准）`:`（基于 <b>${st.n}</b> 手实战 + ${drills.length} 道训练题生成）`;
+
+  const bars=[
+    ['翻前纪律',pDisc,'衡量入池范围是否接近 22–28% 健康区，以及是否靠加注而非跛入。分数低通常说明“什么牌都想看翻牌”。'],
+    ['进攻主动性',pAgg,'衡量翻后主动下注/加注与被动跟注的比例（健康 AF 约 1.5–2.5）。过低说明爱跟注，过高可能是乱凶。'],
+    ['摊牌取舍',pSds,'衡量进入摊牌的频率是否克制（参考 ~28%）以及摊牌质量。分数低常见于“不听赔率硬追，非看到河牌不可”。'],
+    ['数学基本功',mathScore,acc!=null?`当前训练平均正确率 ${Math.round(acc*100)}%（来自 ${drills.length} 题），这是算清赔率与 EV 的底层发动机。`:'还没有数学训练记录，去「数学训练」刷几组题就能点亮这一项。']
+  ];
+
+  const html=`<div class="persona-hero">
+      <div class="muted" style="font-size:11.5px">你的当前牌桌人格画像 ${sampleNote}</div>
+      <div class="persona-title" style="margin-top:6px">${archetype}</div>
+      <p style="margin-top:8px;color:#d7dce3;font-size:13px;line-height:1.8">${oneLine}</p>
+      <div class="persona-tags">${tags.map(t=>`<span class="persona-tag">${t}</span>`).join('')}</div>
+      ${posLine?`<p style="font-size:12.5px;color:var(--muted);line-height:1.75;margin-top:8px">${posLine}</p>`:''}
+    </div>
+    <div class="eyebrow" style="margin-bottom:6px">四维战力参考指数（0–100 · 仅供与自己纵向比趋势）</div>
+    ${bars.map(([name,val,note])=>`<div class="power-item">
+      <div class="power-head"><b>${name}</b><span class="mono ${val!=null&&val>=70?'green':val!=null&&val<50?'red':'orange'}">${val==null?'— 暂无数据':val+' 分'}</span></div>
+      <div class="power-bar"><div class="power-fill" style="width:${val==null?0:val}%;${val!=null&&val<50?'background:#e5736c':''}"></div></div>
+      <div class="power-note">${note}</div>
+    </div>`).join('')}
+    <p class="muted" style="font-size:11px;margin-top:10px">评分口径说明：四项分数均为基于手牌统计指标与训练正确率的启发式参考分（非 GTO 求解评分），仅用于追踪你自己的进步趋势，不宜拿分数与真人对赌。</p>`;
+  box.innerHTML=html;
+}
+
+/* ---------- 单局人话总结（基于真实记录字段） ---------- */
+function plainHandNotes(h){
+  const out=[];const net=Number(h.heroNet)||0,pot=Number(h.pot)||0;
+  const structured=Array.isArray(h.noteDetails)&&h.noteDetails.length?h.noteDetails:null;
+  const notes=h.notes||[];
+  const items=structured?structured.map(d=>({kind:d.kind,street:STREET_CN[d.street]?STREET_CN[d.street].slice(0,2)+'圈':d.street,est:Math.round(d.est*100)+'%',need:Math.round(d.need*100)+'%'})):
+    notes.map(n=>{
+      const pcts=n.match(/[0-9]+([.][0-9]+)?%/g)||[];
+      return {kind:n.includes('负 EV')?'negEV':n.includes('过度弃牌')?'overFold':'other',street:n.includes('翻前')?'翻前':n.includes('转牌')?'转牌圈':n.includes('河牌')?'河牌圈':'翻牌圈',est:pcts[0]||'偏低',need:pcts[1]||'更高'};
+    });
+  for(const it of items){
+    if(it.kind==='negEV'){
+      out.push({type:'warn',tag:'打法问题',text:`${it.street}那笔跟注赔率不够：当时估算你只有约 ${it.est} 胜率，但至少需要 ${it.need} 才不亏。就算这手最后让你赢了钱，长期这么跟也是送钱——<b>这是需要改的决策</b>。`});
+    }else if(it.kind==='overFold'){
+      out.push({type:'warn',tag:'偏怂弃牌',text:`${it.street}你选择了弃牌，但当时估算胜率约 ${it.est}、赔率只需要 ${it.need}——数字上其实够跟。偶尔可能是读对了对手，但经常这样弃等于白白把底池让出去。`});
+    }
+  }
+  if(h.allin&&typeof h.allin.equity==='number'){
+    const eqp=Math.round(h.allin.equity*100),an=Number(h.allin.actualNet)||0,evN=Number(h.allin.evNet)||0;
+    if(eqp>=60&&an<evN-2){
+      out.push({type:'luck',tag:'运气差≠打错',text:`你全下时有约 <b>${eqp}%</b> 胜率是大幅领先的，结果输了——这叫坏 beats（Bad Beat，被对手侥幸翻盘）。钱上亏了，<b>决策上这枪推进去是对的</b>。`});
+    }else if(eqp<40&&an>0){
+      out.push({type:'luck',tag:'靠运气赢的',text:`别被赢钱骗了：你全下时其实只有约 <b>${eqp}%</b> 胜率，这把主要靠运气好赢下来。长期重复这种全下，你会把赢来的钱还回去。`});
+    }else if(eqp>=60&&an>0){
+      out.push({type:'good',tag:'值得肯定',text:`漂亮！你在全下时握着约 <b>${eqp}%</b> 的明显优势，而且稳稳收下了底池——这种把钱投在领先时刻的打法就是长期盈利的来源。`});
+    }
+  }
+  if(out.length===0){
+    if(pot>=20&&net<0){
+      out.push({type:'warn',tag:'大底池失利复盘建议',text:`这手输掉了 <b>${fmt(Math.abs(net),1)} BB</b>（底池 ${fmt(pot,1)} BB）。牌局记录里没有触发赔率类教练警告——建议展开行动线，重点看「我翻后是不是明知落后还一路跟到底」。`});
+    }else if(pot>=30&&net>0){
+      out.push({type:'good',tag:'大底池收割',text:`这手赢下了一个 <b>${fmt(pot,1)} BB</b> 的大底池。能在大底池里收钱，往往说明你敢在优势时主动下注（而不是只等对手送），继续保持。`});
+    }else if(net<0&&h.heroFolded){
+      out.push({type:'info',tag:'正常止损',text:`这手小亏 ${fmt(Math.abs(net),1)} BB 后你选择了弃牌离场。输小底池不可怕——可怕的是明知没希望还硬跟把坑挖大。`});
+    }else if(net>0){
+      out.push({type:'info',tag:'平稳收分',text:`小底池稳稳收下 +${fmt(net,1)} BB。牌桌上大部分利润其实来自这些不费力气的小底池。`});
+    }else{
+      out.push({type:'info',tag:'保本过手',text:'这手基本没亏筹码。对边缘牌来说，不亏就是及格表现。'});
+    }
+  }
+  return out.slice(0,3);
 }
 
 function renderPositionStats(hands){
@@ -1400,11 +1661,13 @@ function paintReviewList(){
     const acts=(h.actions||[]).map(a=>`<div>${a.street==='preflop'?'翻前':a.street==='flop'?'翻牌':a.street==='turn'?'转牌':'河牌'} · ${a.playerId===0?'<b>你</b>':'对手'+a.playerId} ${a.action}${a.amount?' '+fmt(a.amount):''} <span class="faint">pot ${fmt(a.potAfter,1)}</span></div>`).join('');
     const allin=h.allin?`<div class="coach-row"><span>All-in EV（n=${h.allin.iterations}）</span><b>权益 ${pct(h.allin.equity)} · EV净 ${fmt(h.allin.evNet,1)} · 实际 ${fmt(h.allin.actualNet,1)}</b></div>`:'';
     const warnBadge=(h.notes||[]).length?'<span class="tag" style="color:var(--orange);border-color:var(--orange)">教练提示</span>':'';
+    const pn=plainHandNotes(h);
     return `<div class="hand-item" data-hand-idx="${i}">
       <div class="hand-head">
         <div><b>#${h.handNo}</b> <span class="faint">${h.position||''} · ${new Date(h.ts).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}</span></div>
         <div style="display:flex;gap:6px;align-items:center">${warnBadge}<span class="${net>=0?'green':'red'} mono">${net>=0?'+':''}${fmt(net,1)} BB</span><span class="tag">${h.result?.uncontested?'弃牌':'摊牌'}</span></div>
       </div>
+      <div class="plain-notes">${pn.map(x=>`<div class="plain-note ${x.type==='good'?'good':x.type==='warn'?'warn':x.type==='luck'?'luck':''}"><b>${x.tag}｜</b>${x.text}</div>`).join('')}</div>
       <div class="hand-detail">
         <div class="coach-row"><span>你的底牌</span><b style="display:flex;gap:3px">${heroCards}</b></div>
         <div class="coach-row"><span>公共牌</span><b style="display:flex;gap:3px;flex-wrap:wrap">${board||'—'}</b></div>
@@ -1432,40 +1695,174 @@ function paintReviewList(){
   }));
 }
 
-/* ---------- 数据导入导出 ---------- */
-$('#exportData').addEventListener('click',async()=>{
+/* ---------- 数据保护与导入导出（可验证备份优先 + 人工落盘确认闸门） ---------- */
+const LS_LAST_EXPORT='pml_last_export_at';
+function fmtAgo(ts){
+  if(!ts)return '从未备份';
+  const mins=Math.floor((Date.now()-ts)/60000);
+  if(mins<1)return '刚刚';
+  if(mins<60)return `${mins} 分钟前`;
+  const hrs=Math.floor(mins/60);if(hrs<24)return `${hrs} 小时前`;
+  return `${Math.floor(hrs/24)} 天前（${new Date(ts).toLocaleDateString('zh-CN')}）`;
+}
+/* 备份策略（跨端可预期、绝不静默假死）：
+ *  - 默认 downloadBackup()：走浏览器标准下载 <a download>，返回 {ok, verified:false, mode:'download'}，
+ *    调用方在破坏性操作前必须走人工确认闸门确认文件已落盘。
+ *  - downloadBackup({usePicker:true})：显式「另存到指定位置」时走 File System Access API 真实写入句柄，
+ *    成功后返回 {ok:true, verified:true, mode:'fs'}；用户主动取消返回 {ok:false, cancelled:true}；
+ *    其它失败自动回退标准下载并 toast 提示。
+ */
+async function downloadBackup(opts){
+  if(!DB()){toast('数据库不可用，无法导出');return {ok:false};}
+  const stamp=new Date().toISOString().replace(/[:T]/g,'-').slice(0,19);
+  const filename=`poker-math-lab-backup-${stamp}.json`;
+  let text;
+  try{const data=await DB().exportAll();text=JSON.stringify(data);}catch(e){toast('读取数据失败：'+e.message);return {ok:false};}
+  const markSaved=()=>{try{localStorage.setItem(LS_LAST_EXPORT,String(Date.now()));}catch(e){}refreshBackupUI();};
+
+  if(opts&&opts.usePicker){
+    if(typeof window.showSaveFilePicker!=='function'){
+      toast('当前浏览器不支持「选择位置另存」，已改用标准下载');
+    }else{
+      try{
+        const handle=await window.showSaveFilePicker({suggestedName:filename,types:[{description:'JSON 备份文件',accept:{'application/json':['.json']}}]});
+        const w=await handle.createWritable();
+        await w.write(text);await w.close();
+        markSaved();
+        toast('备份已成功写入你选择的文件位置');
+        return {ok:true,verified:true,filename,mode:'fs'};
+      }catch(err){
+        if(err&&err.name==='AbortError'){
+          toast('已取消位置选择；如需浏览器直接下载，请点击上方「立即导出完整备份」');
+          return {ok:false,cancelled:true};
+        }
+        toast('位置写入未完成，已自动改用浏览器标准下载');
+      }
+    }
+  }
+  // 标准浏览器下载（手机 Safari「文件」App / Android 下载 / 桌面下载栏）
   try{
-    const data=await DB().exportAll();
-    const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
-    const a=document.createElement('a');a.href=URL.createObjectURL(blob);
-    a.download=`poker-math-lab-backup-${new Date().toISOString().slice(0,10)}.json`;
-    a.click();URL.revokeObjectURL(a.href);toast('全部数据已导出');
-  }catch(e){toast('导出失败：'+e.message);}
+    const blob=new Blob([text],{type:'application/json'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=filename;
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+    markSaved();
+    return {ok:true,verified:false,filename,mode:'download'};
+  }catch(err){toast('导出失败：'+err.message);return {ok:false};}
+}
+
+function lastExportTs(){try{return Number(localStorage.getItem(LS_LAST_EXPORT)||0);}catch(e){return 0;}}
+function refreshBackupUI(){
+  const ts=lastExportTs(),info=$('#lastBackupInfo');if(info)info.textContent=fmtAgo(ts);
+  if(DB()&&DB().isPersisted){
+    DB().isPersisted().then(ok=>{
+      const ps=$('#persistStatus');if(ps){ps.textContent=ok?'已开启（浏览器承诺不自动清理）':'未开启（建议定期导出备份）';ps.className=ok?'green':'';}
+    }).catch(()=>{});
+  }
+}
+async function checkBackupReminder(){
+  try{
+    if(!DB())return;
+    const [h,d]=await Promise.all([DB().listHands(),DB().listDrills()]);
+    const ts=lastExportTs(),days=(Date.now()-ts)/86400000;
+    const banner=$('#backupBanner');
+    if(banner&&(h.length+d.length)>0&&(!ts||days>=3)){
+      banner.style.display='flex';
+      $('#backupBannerText').textContent=ts?`距离你上次导出备份已过去 ${Math.floor(days)} 天。花 2 秒下载一份 JSON，数据就多一道保险。`:'你已经有本地训练记录了，但还从未导出过备份。建议现在下载一份保险文件。';
+    }else if(banner){banner.style.display='none';}
+  }catch(e){}
+}
+
+$('#exportData').addEventListener('click',async()=>{
+  const r=await downloadBackup();
+  if(r.ok)toast('备份下载已触发（文件名 ' + r.filename + '），请在下载目录/文件 App 查收');
 });
-$('#importData').addEventListener('click',()=>$('#importFile').click());
+(function(){const b=$('#exportPickerBtn');if(b&&typeof window.showSaveFilePicker==='function'){b.hidden=false;b.addEventListener('click',()=>{downloadBackup({usePicker:true});});}})();
+$('#backupNowBtn').addEventListener('click',async()=>{
+  const r=await downloadBackup();
+  if(r.ok)toast(r.verified?'备份已保存':'备份下载已触发');
+});
+$('#persistBtn').addEventListener('click',async()=>{
+  const ok=DB()&&DB().requestPersistence?await DB().requestPersistence():false;
+  refreshBackupUI();
+  toast(ok?'已开启浏览器持久化存储保护':'浏览器未授予持久化权限，请配合定期导出备份');
+});
+
+/* 破坏性操作前的备份闸门：verified=true 直接放行；否则弹出人工确认闸门 */
+function backupGateBeforeDestructive(actionLabel,proceed){
+  downloadBackup().then(r=>{
+    if(!r.ok){
+      if(!r.cancelled)toast('备份未完成，已取消本次操作以保护数据');
+      return;
+    }
+    if(r.verified){proceed();return;}
+    showModal('请确认备份文件已保存后再继续',
+      `<p>已触发备份下载：<b class="mono">${r.filename}</b>。</p>`
+      +'<p>当前浏览器不支持自动校验文件是否真正写进磁盘（iPhone Safari / 微信内置浏览器尤其常见）。请先到你的「下载」目录或「文件」App 确认能看到这个文件。</p>'
+      +'<p class="orange">只有你确认文件已经保存，接下来的「'+actionLabel+'」才会执行。找不到文件就请点取消，先手动备份。</p>',
+      '我已确认文件已保存，继续'+actionLabel,proceed,'取消（我去找文件）');
+  });
+}
+
+// 导入并发锁 + 模式局部捕获
+let importBusy=false,pendingImportMode='merge';
+$('#importMergeBtn').addEventListener('click',()=>{if(importBusy)return;pendingImportMode='merge';$('#importFile').value='';$('#importFile').click();});
+$('#importReplaceBtn').addEventListener('click',()=>{if(importBusy)return;pendingImportMode='replace';$('#importFile').value='';$('#importFile').click();});
 $('#importFile').addEventListener('change',async e=>{
-  const f=e.target.files?.[0];if(!f)return;
-  try{const j=JSON.parse(await f.text());await DB().importAll(j);toast('数据已导入');refreshStats();refreshHome();}
-  catch(err){toast('导入失败：'+err.message);}
-  e.target.value='';
+  if(importBusy){toast('上一个导入任务还在进行，请稍候');e.target.value='';return;}
+  const f=e.target.files&&e.target.files[0];if(!f)return;
+  const mode=pendingImportMode; // 立即捕获本次模式，避免并发覆盖全局变量
+  let json=null;
+  try{json=JSON.parse(await f.text());}catch(err){toast('文件不是有效的 JSON：'+err.message);return;}
+  if(!json||json.schemaVersion!==1){toast('备份文件格式不匹配（需要 schemaVersion = 1 的 Poker Math Lab 备份）');return;}
+  if(mode==='merge'){
+    importBusy=true;
+    try{
+      const sum=await DB().importAll(json,{mode:'merge'});
+      toast(`合并完成：新增 ${sum.addedHands} 手牌、${sum.addedDrills} 题记录，跳过重复 ${sum.skippedHands+sum.skippedDrills} 条（原有数据未删）`);
+      refreshStats();refreshHome();renderReview();
+    }catch(err){toast('合并导入失败（原有数据未受影响）：'+err.message);}
+    finally{importBusy=false;}
+  }else{
+    const cntH=(json.hands||[]).length,cntD=(json.drills||[]).length;
+    showModal('确认全量替换导入？',
+      `<p>备份文件包含 <b>${cntH}</b> 手牌、<b>${cntD}</b> 条训练记录。执行后当前数据将被该文件内容覆盖（单事务原子操作，出错整体回滚）。</p>`,
+      '下一步：先备份再替换',()=>{
+        backupGateBeforeDestructive('全量替换',async()=>{
+          importBusy=true;
+          try{
+            const sum=await DB().importAll(json,{mode:'replace'});
+            toast(`替换完成：已恢复 ${sum.addedHands} 手牌、${sum.addedDrills} 条训练记录`);
+            refreshStats();refreshHome();renderReview();
+          }catch(err){toast('替换导入失败，原数据已完整回滚：'+err.message);}
+          finally{importBusy=false;}
+        });
+      },'取消');
+  }
 });
-$('#clearData').addEventListener('click',()=>showModal('清空全部数据？','将删除 IndexedDB 中所有 Session、手牌记录与训练成绩，且不可恢复。建议先导出备份。','确认清空',async()=>{
-  try{await DB().clearAll();toast('已清空');refreshStats();refreshHome();}catch(e){toast('清空失败：'+e.message);}
-}));
+$('#clearData').addEventListener('click',()=>{
+  showModal('清空全部数据？','清空后浏览器内无法找回。下一步会先为你导出当前数据的完整备份，确认备份已落盘后才执行清空。','下一步：先备份',()=>{
+    backupGateBeforeDestructive('清空全部数据',async()=>{
+      try{await DB().clearAll();toast('数据已清空（清空前的备份已保存）');refreshStats();refreshHome();renderReview();checkBackupReminder();}catch(e){toast('清空失败：'+e.message);}
+    });
+  },'取消');
+});
 
 /* ---------- 帮助与初始化 ---------- */
 $('#levelPill').addEventListener('click',showLevelDetail);
-$('#helpBtn').addEventListener('click',()=>showModal('Poker Math Lab V2.2',
-  '<p><b>数学训练</b>：13 个模块全部解锁，分基础层（Outs/权益/赔率/数感/决策）、修正层（脏 Outs/对局/组合数/EV）、博弈层（防守频率/范围权益/半诈唬/SPR），场景题带牌面渲染。</p>'
-  +'<p><b>实战模拟</b>：引擎 v1.1 驱动完整现金桌规则，SPR 已按有效筹码口径计算。桌面端支持 F/C/R/A/N 快捷键。</p>'
-  +'<p><b>教练面板</b>：决策点异步计算对随机范围的 Monte Carlo 权益、所需胜率、Outs、跟注 EV 与 MDF。</p>'
-  +'<p><b>数据与复盘</b>：新增按位置统计（BTN/CO/HJ/UTG/SB/BB）与复盘筛选器，支持一键复制单手牌局记录。</p>'
-  +'<p><b>等级</b>：LV1–LV5 由「实战手数 + 分层正确率」共同决定并逐级解锁（如 LV2 需 20 手且基础层正确率 ≥70%、至少 20 题），点击顶部等级胶囊可查看每层数据与下一级门槛。</p>','知道了'
+$('#helpBtn').addEventListener('click',()=>showModal('Poker Math Lab V2.3',
+  '<p><b>微课与细拆讲解</b>：13 个模块全部配了短微课（卡片右下角「📖 微课」），做题答完给出「思路 / 计算 / 速记与避坑」三段式细拆讲解，还有错题重练。</p>'
+  +'<p><b>数学与逻辑反向核查</b>：已修正组合范围计数、隐含赔率缺口两处出题 bug 与胜率锚点偏差，全部经独立穷举/公式复核。</p>'
+  +'<p><b>实战模拟 AI v1.2</b>：识别听牌并半诈唬、按起手牌强度区间入池、位置与多人池修正，可选现金桌自动补码。</p>'
+  +'<p><b>人话复盘与画像</b>：数据画像生成玩家风格标签与四维战力分；每张复盘手牌上方都有直接可见的人话点评（该夸还是该改、还是运气）。</p>'
+  +'<p><b>数据防丢</b>：默认「合并导入」绝不删旧数据，替换或清空之前系统自动下载备份；支持浏览器持久化存储申请与备份过期提醒。</p>'
+  +'<p><b>等级</b>：LV1–LV5 由「实战手数 + 分层正确率」共同决定并逐级解锁，点击顶部等级胶囊可查看每层数据与下一级门槛。</p>','知道了'
 ));
 
-checkDeps();renderModuleTiles();refreshHome();
+checkDeps();renderModuleTiles();refreshHome();markLessonsSeen();refreshMistakeSummary();
+refreshBackupUI();if(DB()&&DB().requestPersistence)DB().requestPersistence().then(()=>refreshBackupUI());
 if(location.hash&&$('#view-'+location.hash.slice(1)))navigate(location.hash.slice(1));
-window.PokerMathLabUI={navigate,toast,refreshStats,refreshHome,getSession:()=>state.session};
+window.PokerMathLabUI={navigate,toast,refreshStats,refreshHome,getSession:()=>state.session,downloadBackup};
 })();
 </script>
 </body>
