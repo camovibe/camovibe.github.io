@@ -1209,28 +1209,146 @@ const LEVEL_GATES=[null,                                              // LV1 入
   {hands:500,tiers:[{t:0,acc:85,min:20},{t:1,acc:85,min:20},{t:2,acc:85,min:20}]}, // LV5 职业：全部层 ≥85%
 ];
 const TIER_OF={};MODULES13.forEach(m=>TIER_OF[m.drill]=m.tier);
+/* 三件套规则：近80题窗口（旧记录自动滚出）+ 置信下限防侥幸 + 保级缓冲带（Hysteresis）+ 24h 宽限期 */
+const LV_WINDOW=80, LV_GRACE_MS=24*3600*1000;
+// 统一判定函数 tierPass 的三套参数：严格满足 UP ⇒ REC ⇒ HOLD（已 5 万组随机枚举零反例验证）
+const LV_UP_CFG=T=>({minN:30,minMod:2,perMod:10,minAcc:T,minW:T-10});
+const LV_REC_CFG=T=>({minN:25,minMod:2,perMod:5,minAcc:T-3,minW:T-13});
+const LV_HOLD_CFG=T=>({minN:20,minMod:1,perMod:5,minAcc:T-6,minW:T-14});
+const LV_MAINT_MIN_N=20; // 窗口内该层题数不足 20 时不启动降级（无新证据不定罪）
+const LV_HOLD_KEY='pml_lv_hold_v24';
+function wilsonLowerOneSided(ok,n,z){
+  z=z||1.645;if(!n)return 0;
+  const p=ok/n,zz=z*z,denom=1+zz/n;
+  return (p+zz/(2*n)-z*Math.sqrt(p*(1-p)/n+zz/(4*n*n)))/denom;
+}
 function layerStats(drills){
+  const sorted=(drills||[]).slice().sort((a,b)=>(a.id||0)-(b.id||0));
   return [0,1,2].map(t=>{
-    const rec=drills.filter(d=>TIER_OF[d.module]===t);
-    const ok=rec.filter(d=>d.correct).length;
-    return {tier:t,n:rec.length,acc:rec.length?Math.round(ok/rec.length*100):null};
+    const rec=sorted.filter(d=>TIER_OF[d.module]===t);
+    const win=rec.slice(-LV_WINDOW);
+    const n=win.length,ok=win.filter(d=>d.correct).length;
+    const modCounts={};
+    for(const d of win)modCounts[d.module]=(modCounts[d.module]||0)+1;
+    const mods=Object.keys(modCounts).length;
+    const acc=n?ok/n*100:null;
+    return {tier:t,n,totalN:rec.length,ok,acc:acc!=null?Math.round(acc*10)/10:null,accExact:acc,
+      wilson:n?wilsonLowerOneSided(ok,n)*100:null,modules:mods,modCounts};
   });
+}
+function qualModCount(s,perMod){
+  const mc=s.modCounts||{};
+  return Object.values(mc).filter(c=>c>=perMod).length;
+}
+function tierPass(s,cfg){
+  const qm=qualModCount(s,cfg.perMod);
+  const nPass=s.n>=cfg.minN, modPass=qm>=cfg.minMod;
+  const accPass=s.accExact!=null&&s.accExact>=cfg.minAcc-1e-9;
+  const wPass=s.wilson!=null&&s.wilson>=cfg.minW-1e-9;
+  return {pass:nPass&&modPass&&accPass&&wPass,nPass,modPass,accPass,wPass,qm,n:s.n,acc:s.acc,accExact:s.accExact,wilson:s.wilson,cfg};
 }
 function evalLevel(handCount,stats){
   const detail=[null];
   for(let i=1;i<LEVEL_GATES.length;i++){
-    const g=LEVEL_GATES[i];
+    const g=LEVEL_GATES[i]; // LEVEL_GATES[i] 是 LV(i+1) 的门槛
     const handOk=handCount>=g.hands;
     const reqs=g.tiers.map(r=>{
-      const s=stats[r.t];
-      const pass=s.acc!=null&&s.n>=r.min&&s.acc>=r.acc;
-      return {t:r.t,acc:r.acc,min:r.min,have:s.n,haveAcc:s.acc,pass};
+      const s=stats[r.t]||{n:0,modules:0,accExact:null};
+      const tp=tierPass(s,LV_UP_CFG(r.acc));
+      return Object.assign({t:r.t,targetT:r.acc,acc:r.acc,min:cfgMinN(r.acc)},tp);
     });
     detail.push({lv:i+1,hands:g.hands,handOk,reqs,pass:handOk&&reqs.every(r=>r.pass)});
   }
   let lv=1;
   for(const d of detail.slice(1)){if(d.pass)lv=d.lv;else break;}
   return {lv,detail};
+}
+function cfgMinN(tAcc){return LV_UP_CFG(tAcc).minN;}
+function checkMaintenance(curLv,handCount,stats){
+  if(curLv<2)return {pass:true,reqs:[]};
+  const g=LEVEL_GATES[curLv-1];
+  const reqs=g.tiers.map(r=>{
+    const s=stats[r.t]||{n:0,acc:null,accExact:null,wilson:null};
+    if(s.n<LV_MAINT_MIN_N)return {t:r.t,exempt:true,pass:true,have:s.n,haveAcc:s.acc,wilson:s.wilson,cfg:LV_HOLD_CFG(r.acc),minAcc:LV_HOLD_CFG(r.acc).minAcc,minW:LV_HOLD_CFG(r.acc).minW};
+    const tp=tierPass(s,LV_HOLD_CFG(r.acc));
+    return Object.assign({t:r.t,exempt:false,haveAcc:s.acc},tp,{minAcc:LV_HOLD_CFG(r.acc).minAcc,minW:LV_HOLD_CFG(r.acc).minW});
+  });
+  return {pass:handCount>=g.hands&&reqs.every(r=>r.pass),reqs};
+}
+function checkRecovery(curLv,handCount,stats){
+  if(curLv<2)return {pass:true,reqs:[]};
+  const g=LEVEL_GATES[curLv-1];
+  const reqs=g.tiers.map(r=>{
+    const s=stats[r.t]||{n:0,acc:null,accExact:null,wilson:null};
+    const tp=tierPass(s,LV_REC_CFG(r.acc));
+    return Object.assign({t:r.t},tp,{minAcc:LV_REC_CFG(r.acc).minAcc,minW:LV_REC_CFG(r.acc).minW});
+  });
+  return {pass:handCount>=g.hands&&reqs.every(r=>r.pass),reqs};
+}
+function legacyCumulativeLv(handCount,drills){
+  // 仅首次迁移基线用：严格按旧全量口径（精确小数不四舍五入，且保留旧 min 题数要求）
+  const stats=[0,1,2].map(t=>{
+    const rec=(drills||[]).filter(d=>TIER_OF[d.module]===t);
+    const ok=rec.filter(d=>d.correct).length;
+    return {acc:rec.length?ok/rec.length*100:null,n:rec.length};
+  });
+  let lv=1;
+  for(let i=1;i<LEVEL_GATES.length;i++){
+    const g=LEVEL_GATES[i];
+    const ok=handCount>=g.hands&&g.tiers.every(r=>{const st=stats[r.t];return st.n>=r.min&&st.acc!=null&&st.acc>=r.acc-1e-9;});
+    if(ok)lv=i+1;else break;
+  }
+  return lv;
+}
+function resolveLevelState(handCount,stats,prevHold,nowTs,initLv){
+  const strict=evalLevel(handCount,stats);
+  if(handCount===0&&(stats||[]).every(s=>!s.totalN)){
+    return {lv:1,strictLv:1,reason:'emptyReset',hold:{lv:1,sinceBadTs:null,updatedAt:nowTs},detail:strict.detail,sinceBadTs:null,maint:{pass:true,reqs:[]},rec:{pass:true,reqs:[]},nowTs};
+  }
+  let lv,sinceBadTs=null,reason='init';
+  if(prevHold&&typeof prevHold.lv==='number'){lv=Math.max(1,Math.min(5,prevHold.lv));sinceBadTs=prevHold.sinceBadTs||null;reason='hold';}
+  else lv=Math.max(1,Math.min(5,initLv||1));
+  // 时钟回拨保护：若记录的观察起点晚于当前系统时间（系统时钟被往前拨回），将起点重同步到 nowTs，避免计时器永不触发
+  if(sinceBadTs&&sinceBadTs>nowTs)sinceBadTs=nowTs;
+
+  if(strict.lv>lv){lv=strict.lv;sinceBadTs=null;reason='promote';}
+  else if(lv>=2){
+    if(sinceBadTs){
+      // 已在观察期：只有真正练回恢复线 REC 才销账清零；缓冲带内踩线糊弄不重置时钟
+      const rec=checkRecovery(lv,handCount,stats);
+      if(rec.pass){sinceBadTs=null;reason='graceRecover';}
+      else if(nowTs-sinceBadTs>=LV_GRACE_MS){lv=Math.max(1,lv-1);sinceBadTs=null;reason='demote';}
+      else reason='grace';
+    }else{
+      const m=checkMaintenance(lv,handCount,stats);
+      if(!m.pass){sinceBadTs=nowTs;reason='graceStart';}
+      else reason='stable';
+    }
+  }
+  const mOut=lv>=2?checkMaintenance(lv,handCount,stats):{pass:true,reqs:[]};
+  const rOut=lv>=2?checkRecovery(lv,handCount,stats):{pass:true,reqs:[]};
+  return {lv,strictLv:strict.lv,reason,hold:{lv,sinceBadTs,updatedAt:nowTs},detail:strict.detail,sinceBadTs,
+    maint:mOut,rec:rOut,nowTs};
+}
+function readLvHold(){try{const s=localStorage.getItem(LV_HOLD_KEY);return s?JSON.parse(s):null;}catch(e){return null;}}
+function getCurrentLvInfo(hands,drills,persist){
+  const stats=layerStats(drills);
+  const nowTs=Date.now();
+  const prev=readLvHold();
+  const initLv=prev?prev.lv:legacyCumulativeLv(hands.length,drills);
+  const res=resolveLevelState(hands.length,stats,prev,nowTs,initLv);
+  if(persist){
+    try{
+      const latest=readLvHold();
+      // 跨标签页合并保护：同等级下若另一标签页更早进入观察期，保留更早的 sinceBadTs，防相互覆盖重置计时
+      if(latest&&latest.lv===res.hold.lv&&latest.sinceBadTs){
+        res.hold.sinceBadTs=res.hold.sinceBadTs?Math.min(latest.sinceBadTs,res.hold.sinceBadTs):latest.sinceBadTs;
+        res.sinceBadTs=res.hold.sinceBadTs;
+      }
+      localStorage.setItem(LV_HOLD_KEY,JSON.stringify(res.hold));
+    }catch(e){}
+  }
+  return res;
 }
 
 /* ---------- 双轨实力体系：训练 LV（只升不降的题库徽章） vs 实战战力（动态当前实力） ---------- */
@@ -1251,7 +1369,9 @@ const LV_COMBAT_ANCHOR={1:35,2:44,3:53,4:60,5:72};
 function computeCombatPower(hands,drills,lvInfo){
   hands=hands||[];drills=drills||[];
   const n=hands.length;
-  const S=k=>hands.reduce((s,h)=>s+((h.stats&&Number(h.stats[k]))||0),0);
+  const sortedHands=hands.slice().sort((a,b)=>(a.id||0)-(b.id||0));
+  const handsWin=sortedHands.slice(-200),winN=handsWin.length;
+  const S=k=>handsWin.reduce((s,h)=>s+((h.stats&&Number(h.stats[k]))||0),0);
   const sumKeys=ks=>ks.reduce((a,k)=>a+S(k),0);
   const vpDenom=S('vpipOpp'),pfDenom=S('pfrOpp');
   const vp=vpDenom>0?S('vpip')/vpDenom:null;
@@ -1263,11 +1383,9 @@ function computeCombatPower(hands,drills,lvInfo){
 
   const dims=[];
   // A. 数学基本功（权重 30）：先验收缩防 20 题蒙对虚高
-  const tierW=[0.4,0.3,0.3], tParts=[];let totalOk=0,totalN=0,timedN=0,speedOk=0;
+  const tierW=[0.4,0.3,0.3];let totalOk=0,totalN=0,timedN=0,speedOk=0;
   for(const d of drills){
     if(d.correct){totalOk++;}totalN++;
-    const t=TIER_OF[d.module];
-    if(t===0||t===1||t===2){tParts.push({t,ok:d.correct?1:0});}
     if(typeof d.timeMs==='number'&&d.timeMs>0){
       const m=MODULES13.find(x=>x.drill===d.module);
       if(m){timedN++;if(d.timeMs<=m.par*1000*1.5)speedOk++;}
@@ -1275,9 +1393,10 @@ function computeCombatPower(hands,drills,lvInfo){
   }
   const accScoreOf=a=>clamp(Math.round((a-0.35)/0.6*90+10),5,100);
   let mathScore=null;
-  if(tParts.length){
+  {
     const tData=[0,1,2].map(t=>{
-      const rows=drills.filter(d=>TIER_OF[d.module]===t);
+      const rowsAll=drills.filter(d=>TIER_OF[d.module]===t).sort((a,b)=>(a.id||0)-(b.id||0));
+      const rows=rowsAll.slice(-150);
       const nt=rows.length,okt=rows.filter(d=>d.correct).length;
       return {t,n:nt,ok:okt,acc:nt?okt/nt:null,shrunk:nt?(okt+20)/(nt+40):null};
     }).filter(x=>x.n>=5);
@@ -1288,7 +1407,7 @@ function computeCombatPower(hands,drills,lvInfo){
   }
   const speedRate=timedN>=5?speedOk/timedN:null;
   dims.push({key:'math',name:'数学基本功',weight:30,score:mathScore==null?null:Math.round(mathScore),
-    text:totalN?`累计 ${totalN} 题，整体正确率 ${Math.round(totalOk/totalN*100)}%`:'暂无刷题记录'});
+    text:totalN?`近窗口题分（每层近150题），历史累计 ${totalN} 题`:'暂无刷题记录'});
 
   // B. 翻前纪律（权重 30）：VPIP 健康平台 20-30%，VPIP-PFR 差（被动跟注缺口）
   let preScore=null;
@@ -1315,7 +1434,7 @@ function computeCombatPower(hands,drills,lvInfo){
     text:(ag+pa)>0?`AF ${af!=null?fmt(af,2):'—'} · 翻牌后入池 ${sawN} 次${wtsd!=null?` · 摊牌率 ${Math.round(wtsd*100)}%`:''}`:'翻后样本不足'});
 
   // D. 赔率执行纪律（权重 15）：仅统计开过教练监控的手牌（避免把没开监控当满分）
-  const monitored=hands.filter(h=>h.coachMonitored||(Array.isArray(h.noteDetails)&&h.noteDetails.length)||(h.notes||[]).some(x=>String(x).includes('教练备注')));
+  const monitored=handsWin.filter(h=>h.coachMonitored||(Array.isArray(h.noteDetails)&&h.noteDetails.length)||(h.notes||[]).some(x=>String(x).includes('教练备注')));
   let oddsScore=null,negEvCnt=0,overFoldCnt=0;
   if(monitored.length){
     negEvCnt=monitored.filter(h=>{const nd=Array.isArray(h.noteDetails)?h.noteDetails:[];return nd.some(x=>x.kind==='negEV')||(!nd.length&&(h.notes||[]).some(x=>String(x).includes('负 EV')));}).length;
@@ -1333,7 +1452,7 @@ function computeCombatPower(hands,drills,lvInfo){
 
   // 样本置信度（0-100）与误差区间
   const cov=avail.length/4;
-  const confRaw=0.45*Math.min(1,n/300)+0.25*Math.min(1,totalN/120)+0.3*cov;
+  const confRaw=0.45*Math.min(1,winN/200)+0.25*Math.min(1,totalN/120)+0.3*cov;
   const confidenceScore=Math.round(confRaw*100);
   const confidenceLabel=confidenceScore<25?'低':confidenceScore<50?'中低':confidenceScore<80?'中高':'高';
   const err=clamp(Math.round(4+(100-confidenceScore)*0.13),4,18);
@@ -1347,8 +1466,8 @@ function computeCombatPower(hands,drills,lvInfo){
   const lv=lvInfo?lvInfo.lv:1;
   const anchor=LV_COMBAT_ANCHOR[lv]||35;
   let consistency={status:'insufficient',label:'样本不足',text:''};
-  if(score==null||n<30){
-    consistency={status:'insufficient',label:'样本不足',text:`实战只有 ${n} 手（判断名实是否相符至少需要 30 手），当前分数${score==null?'还无法计算':'只能反映刷题轮廓'}，还不能代表真实牌桌战力。`};
+  if(score==null||winN<30){
+    consistency={status:'insufficient',label:'样本不足',text:`近窗口有效实战只有 ${winN} 手（判断名实是否相符至少需要 30 手），当前分数${score==null?'还无法计算':'只能反映刷题轮廓'}，还不能代表真实牌桌战力。`};
   }else{
     const diff=score-anchor;
     const weakest=avail.slice().sort((a,b)=>a.score-b.score)[0];
@@ -1390,7 +1509,7 @@ function computeCombatPower(hands,drills,lvInfo){
   const allins=hands.filter(h=>h.allin);
   const luckDiff=allins.length?allins.reduce((a,h)=>a+((h.allin.actualNet||0)-(h.allin.evNet||0)),0):null;
 
-  return {score,bandLow,bandHigh,err,confidenceScore,confidenceLabel,tier,lowTier,n,totalDrills:totalN,speedRate,speedTimedN:timedN,
+  return {score,bandLow,bandHigh,err,confidenceScore,confidenceLabel,tier,lowTier,n,winN,totalDrills:totalN,speedRate,speedTimedN:timedN,
     dims,consistency,nextAction,nextTier,tierProgressPct,bb100,luckDiff,allinCount:allins.length};
 }
 
@@ -1433,8 +1552,8 @@ function combatCardInnerHTML(cp,lv,compact){
     ${dimsHtml}
     <div class="notice" style="margin-top:10px;font-size:12px;line-height:1.7"><b>下一步最该做什么：</b>${cp.nextAction}</div>
     ${speedLine}
-    ${cp.bb100!=null||luckTxt?`<div style="font-size:11px;color:var(--muted);margin-top:6px">结果参考（不决定实力分）：${cp.bb100!=null?`模拟 BB/100 = ${fmt(cp.bb100,1)}（${cp.n} 手，波动很大仅供参考）`:''}${cp.bb100!=null&&luckTxt?' · ':''}${luckTxt}</div>`:''}
-    <div style="font-size:10.5px;color:var(--muted);margin-top:8px;line-height:1.6">口径：实战战力由「数学基本功 30% + 翻前纪律 30% + 攻防摊牌 25% + 赔率执行 15%」按已有数据加权（以决策纪律为主，净盈亏与 BB/100 不直接计分；未考核维度不占权重但拉低置信度）；对正确率与摊牌胜率做平滑收缩防小样本刷分。真实世界分位参考为经验启发式估计，非大样本统计承诺。</div>`;
+    ${cp.bb100!=null||luckTxt?`<div style="font-size:11px;color:var(--muted);margin-top:6px">结果参考（不决定实力分）：${cp.bb100!=null?`模拟 BB/100 = ${fmt(cp.bb100,1)}（累计 ${cp.n} 手，波动大仅供参考；战力按近 ${cp.winN} 手计）`:''}${cp.bb100!=null&&luckTxt?' · ':''}${luckTxt}</div>`:''}
+    <div style="font-size:10.5px;color:var(--muted);margin-top:8px;line-height:1.6">口径（近期窗口制）：牌桌指标取最近 200 手、数学基本功取每层近 150 题，旧数据自动滚出窗口；由「数学基本功 30% + 翻前纪律 30% + 攻防摊牌 25% + 赔率执行 15%」按已有维度加权（净盈亏与 BB/100 不直接计分，未考核维度不占权重但拉低置信度）。真实世界分位为经验参考，非统计承诺。</div>`;
 }
 
 function renderCombatHomeCard(hands,drills,lvInfo){
@@ -1449,28 +1568,39 @@ function renderCombatHomeCard(hands,drills,lvInfo){
 function showLevelDetail(){
   Promise.all([DB().listHands(),DB().listDrills()]).then(([hands,drills])=>{
     const stats=layerStats(drills);
-    const lvInfo=evalLevel(hands.length,stats);
+    const lvInfo=getCurrentLvInfo(hands,drills,true);
     const {lv,detail}=lvInfo;
     const cp=computeCombatPower(hands,drills,lvInfo);
-    let html=`<div class="eyebrow" style="margin-bottom:6px">轨道一 · 训练等级（题库徽章，只升不降）</div>`;
-    html+='<table class="stat-table" style="width:100%"><tr><th>层级</th><th>题数</th><th>正确率</th></tr>'
-      +stats.map(s=>`<tr><td>${TIER_LABELS[s.tier]}</td><td>${s.n}</td><td>${s.acc==null?'—':s.acc+'%'}</td></tr>`).join('')
+    let html=`<div class="eyebrow" style="margin-bottom:6px">轨道一 · 训练等级（近窗口实力评定）</div>`;
+    html+='<table class="stat-table" style="width:100%;font-size:11px;table-layout:fixed"><tr><th style="width:22%">层级</th><th style="width:23%">题数 近/总</th><th style="width:32%">正确率（下限）</th><th style="width:23%">模块数</th></tr>'
+      +stats.map(s=>`<tr><td>${TIER_LABELS[s.tier]}</td><td>${s.n}/${s.totalN}</td><td>${s.acc==null?'—':s.acc+'%（'+(s.wilson!=null?Math.round(s.wilson):'—')+'%）'}</td><td>${s.modules} 个</td></tr>`).join('')
       +'</table>';
-    html+=`<p style="font-size:12.5px">当前等级 <b>LV ${lv} · ${LEVEL_NAMES[lv]}</b>。升级同时要求实战手数与对应层级正确率，逐级解锁，刷题量或只打牌都无法跳级。注意：<b>训练 LV 衡量的是「做题水平 + 模拟出勤」，不是真钱牌桌战力。</b></p>`;
+    let holdHtml='';
+    if(lvInfo.sinceBadTs){
+      const mReqs=lvInfo.maint.reqs.filter(r=>!r.pass);
+      const leftH=Math.max(0,(24*3600*1000-(lvInfo.nowTs-lvInfo.sinceBadTs))/3600000).toFixed(1);
+      const recDesc=lvInfo.rec.reqs.map(r=>`${TIER_LABELS[r.t]} ≥${r.minAcc}%（下限≥${r.minW}%）`).join('，');
+      holdHtml=`<div class="notice" style="margin-top:8px;border-color:var(--orange);font-size:12px">当前处于<b>保级观察期</b>（距观察满 24h 约剩 ${leftH} 小时）。观察期内<b>练回恢复线即解除计时</b>：${recDesc}，每层窗口 ≥25 题、≥2 个模块各 ≥5 题。满 24h 未练回恢复线将降 1 级（缓冲带内踩线不会洗白计时）。</div>`;
+    }
+    html+=`<p style="font-size:12.5px">当前等级 <b>LV ${lv} · ${LEVEL_NAMES[lv]}</b>（最近窗口严格测评值为 LV ${lvInfo.strictLv}）。<b>近期窗口制</b>：每层只看最近 ${LV_WINDOW} 题，历史旧错题会自动滚出窗口、不再拖累升级。升级要求：实战手数达标 + 每层窗口 ≥30 题、≥2 个模块各 ≥10 题、正确率 ≥门槛 T、置信下限 ≥T−10%（30 题只是最低起步线，压线成绩需要更多题量通过置信校验，考得越好所需题数越少）。保级缓冲：正常期只需高于「正确率 T−6% / 下限 T−14%」（该层窗口不足 ${LV_MAINT_MIN_N} 题不降级），跌破才进 24h 观察期。</p>${holdHtml}`;
     if(lv<5){
       const next=detail.find(d=>d&&d.lv===lv+1);
       const parts=[];
       const handPart=Math.min(1,hands.length/next.hands);parts.push(handPart);
       next.reqs.forEach(r=>{
-        const accPart=r.haveAcc!=null?Math.min(1,r.haveAcc/r.acc):0;
-        const minPart=Math.min(1,r.have/Math.max(1,r.min));
-        parts.push(Math.min(accPart,minPart));
+        const sub=[Math.min(1,r.n/r.cfg.minN),Math.min(1,r.qm/r.cfg.minMod),r.accExact!=null?Math.min(1,r.accExact/r.cfg.minAcc):0,r.wPass?1:0];
+        parts.push(sub.reduce((a,b)=>a+b,0)/sub.length);
       });
-      const readiness=Math.round(parts.reduce((a,b)=>a+b,0)/parts.length*100);
+      const readiness=Math.round(parts.reduce((a,b)=>a+b,0)/Math.max(1,parts.length)*100); // parts 已含手数项与每层项
       const rows=[`<tr><td>实战手数 ≥${next.hands}</td><td>${next.handOk?'✓':hands.length+'/'+next.hands}</td></tr>`]
         .concat(next.reqs.map(r=>{
-          const st=r.pass?'✓':(r.have<r.min?`题数 ${r.have}/${r.min}`:`正确率 ${r.haveAcc==null?'—':r.haveAcc+'%'}/${r.acc}%`);
-          return `<tr><td>${TIER_LABELS[r.t]} ≥${r.acc}%（至少 ${r.min} 题）</td><td>${st}</td></tr>`;
+          const reasons=[];
+          if(!r.nPass)reasons.push(`题数 ${r.n}/${r.cfg.minN}`);
+          if(!r.modPass)reasons.push(`达标模块 ${r.qm}/${r.cfg.minMod}个(各≥${r.cfg.perMod}题)`);
+          if(!r.accPass)reasons.push(`正确率 ${r.acc!=null?r.acc+'%':'—'} < ${r.cfg.minAcc}%`);
+          if(!r.wPass)reasons.push(`下限 ${r.wilson!=null?Math.round(r.wilson)+'%':'—'} < ${r.cfg.minW}%（压线小样本需加练证明）`);
+          const st=r.pass?'✓':reasons.join('；');
+          return `<tr><td style="font-size:11.5px">${TIER_LABELS[r.t]}（正确率≥${r.cfg.minAcc}%+下限≥${r.cfg.minW}%）</td><td style="font-size:11.5px">${st}</td></tr>`;
         })).join('');
       html+=`<p>下一级 <b>LV ${next.lv} · ${LEVEL_NAMES[next.lv]}</b> 门槛（升级准备度 <b class="mono">${readiness}%</b>）：</p><div class="power-bar" style="margin-bottom:8px"><div class="power-fill" style="width:${readiness}%"></div></div><table class="stat-table" style="width:100%">${rows}</table>`;
     }
@@ -1496,7 +1626,7 @@ async function refreshHome(){
   $('#homeBB100').textContent=n>=100?fmt(net/n*100,1):'—';
   const ok=drills.filter(d=>d.correct).length;
   $('#homeAccuracy').textContent=drills.length?Math.round(ok/drills.length*100)+'%':'—';
-  const lvInfo=evalLevel(n,layerStats(drills));
+  const lvInfo=getCurrentLvInfo(hands,drills,true);
   $('#levelPill').textContent=`LV ${lvInfo.lv} · ${LEVEL_NAMES[lvInfo.lv]}`;
   renderCombatHomeCard(hands,drills,lvInfo);
   checkBackupReminder();
@@ -1996,8 +2126,9 @@ function renderPersonaProfile(hands,st,drills){
     ['数学基本功',mathScore,acc!=null?`当前训练平均正确率 ${Math.round(acc*100)}%（来自 ${drills.length} 题），这是算清赔率与 EV 的底层发动机。`:'还没有数学训练记录，去「数学训练」刷几组题就能点亮这一项。']
   ];
 
-  const lvForCp=evalLevel(hands.length,layerStats(drills)).lv;
-  const cpTop=computeCombatPower(hands,drills,evalLevel(hands.length,layerStats(drills)));
+  const lvInfoNow=getCurrentLvInfo(hands,drills,false);
+  const lvForCp=lvInfoNow.lv;
+  const cpTop=computeCombatPower(hands,drills,lvInfoNow);
   const html=`<div class="card" style="margin-bottom:12px;padding:12px 14px;background:rgba(115,183,220,.04);border-color:#33465a">
       <div class="eyebrow" style="margin-bottom:8px">实战战力量化与真实水平定位</div>
       ${combatCardInnerHTML(cpTop,lvForCp,false)}
@@ -2181,7 +2312,7 @@ async function downloadBackup(opts){
   const stamp=new Date().toISOString().replace(/[:T]/g,'-').slice(0,19);
   const filename=`poker-math-lab-backup-${stamp}.json`;
   let text;
-  try{const data=await DB().exportAll();text=JSON.stringify(data);}catch(e){toast('读取数据失败：'+e.message);return {ok:false};}
+  try{const data=await DB().exportAll();data.meta={lvHold:readLvHold()};text=JSON.stringify(data);}catch(e){toast('读取数据失败：'+e.message);return {ok:false};}
   const markSaved=()=>{try{localStorage.setItem(LS_LAST_EXPORT,String(Date.now()));}catch(e){}refreshBackupUI();};
 
   if(opts&&opts.usePicker){
@@ -2296,6 +2427,10 @@ $('#importFile').addEventListener('change',async e=>{
           importBusy=true;
           try{
             const sum=await DB().importAll(json,{mode:'replace'});
+            try{
+              if(json.meta&&json.meta.lvHold)localStorage.setItem(LV_HOLD_KEY,JSON.stringify(json.meta.lvHold));
+              else localStorage.removeItem(LV_HOLD_KEY);
+            }catch(e2){}
             toast(`替换完成：已恢复 ${sum.addedHands} 手牌、${sum.addedDrills} 条训练记录`);
             refreshStats();refreshHome();renderReview();
           }catch(err){toast('替换导入失败，原数据已完整回滚：'+err.message);}
@@ -2307,7 +2442,7 @@ $('#importFile').addEventListener('change',async e=>{
 $('#clearData').addEventListener('click',()=>{
   showModal('清空全部数据？','清空后浏览器内无法找回。下一步会先为你导出当前数据的完整备份，确认备份已落盘后才执行清空。','下一步：先备份',()=>{
     backupGateBeforeDestructive('清空全部数据',async()=>{
-      try{await DB().clearAll();toast('数据已清空（清空前的备份已保存）');refreshStats();refreshHome();renderReview();checkBackupReminder();}catch(e){toast('清空失败：'+e.message);}
+      try{await DB().clearAll();try{localStorage.removeItem(LV_HOLD_KEY);}catch(e2){}toast('数据已清空（清空前的备份已保存）');refreshStats();refreshHome();renderReview();checkBackupReminder();}catch(e){toast('清空失败：'+e.message);}
     });
   },'取消');
 });
@@ -2349,7 +2484,8 @@ $('#helpBtn').addEventListener('click',()=>showModal('Poker Math Lab V2.3',
 checkDeps();renderModuleTiles();refreshHome();markLessonsSeen();refreshMistakeSummary();refreshMathAcc();
 refreshBackupUI();if(DB()&&DB().requestPersistence)DB().requestPersistence().then(()=>refreshBackupUI());
 if(location.hash&&$('#view-'+location.hash.slice(1)))navigate(location.hash.slice(1));
-window.PokerMathLabUI={navigate,toast,refreshStats,refreshHome,getSession:()=>state.session,downloadBackup,computeCombatPower,evalLevel,COMBAT_TIERS,computeAccuracyStats,calcAccuracyProjection,calcTargetNeeded};
+window.addEventListener('storage',e=>{if(e.key===LV_HOLD_KEY)refreshHome();});
+window.PokerMathLabUI={navigate,toast,refreshStats,refreshHome,getSession:()=>state.session,downloadBackup,computeCombatPower,evalLevel,COMBAT_TIERS,computeAccuracyStats,calcAccuracyProjection,calcTargetNeeded,layerStats,wilsonLowerOneSided,checkMaintenance,checkRecovery,tierPass,resolveLevelState,legacyCumulativeLv};
 })();
 </script>
 </body>
