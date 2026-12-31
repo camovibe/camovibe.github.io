@@ -231,8 +231,45 @@ function sanitizeAiDecision(s,p,action,target){
   return {action:safeCallOrCheck(),amount:0};
 }
 
+/* AI v1.3 可选对手适应性（仅当 config.adaptive===true 且完成 ≥10 手后生效；否则完全保持 v1.2 行为）
+ * 原理：真人会根据对手最近的习惯做有界调整——爱弃牌就多加诈唬、爱跟注就少诈唬多打价值、极紧就扩大偷池。
+ * 约束：只做有界启发式偏移（非 GTO 求解器），最后仍经 sanitizeAiDecision 保证动作合法。 */
+function computeHeroRead(handHistory){
+  const list=(Array.isArray(handHistory)?handHistory:[]).slice(-30);
+  let vpipN=0,postFolds=0,postCalls=0,postActions=0;
+  for(const h of list){
+    const acts=(h.actions||[]).filter(a=>a.playerId===0);
+    const pf=acts.filter(a=>a.street==='preflop');
+    if(pf.some(a=>['CALL','BET','RAISE','ALL-IN'].includes(a.action)))vpipN++;
+    for(const a of acts){
+      if(a.street==='preflop'||a.action==='CHECK')continue;
+      postActions++;
+      if(a.action==='FOLD')postFolds++;
+      else if(a.action==='CALL')postCalls++;
+    }
+  }
+  const n=list.length;
+  return {n,vpip:n?vpipN/n:null,postActions,postFoldShare:postActions?postFolds/postActions:null,postCallShare:postActions?postCalls/postActions:null};
+}
+function computeAdaptation(s){
+  const neutral={bluffMult:1,valueBoost:0,marginMult:1,mode:'off'};
+  if(!s||!s.config||!s.config.adaptive||(s.completedHands||0)<10)return neutral;
+  const r=computeHeroRead(s.handHistory);
+  if(r.vpip==null)return neutral;
+  let bluffMult=1,valueBoost=0,marginMult=1,mode='neutral';
+  if(r.postActions>=10&&r.postFoldShare!=null&&r.postFoldShare>0.42){bluffMult=Math.min(1.6,1+(r.postFoldShare-0.42)*3);mode='heroFoldy';}
+  if(r.vpip>0.36&&r.postActions>=8&&(r.postCallShare||0)>0.35){
+    bluffMult=Math.max(0.3,bluffMult*0.55);valueBoost=Math.min(0.08,(r.vpip-0.36)*0.4);mode='heroSticky';
+  }else if(r.vpip<0.15){
+    bluffMult=Math.min(1.65,bluffMult*1.15);mode='heroTight';
+  }
+  if(s.lastAggressor===0&&r.vpip<0.2)marginMult=1.12;
+  return {bluffMult,valueBoost,marginMult,mode};
+}
 function aiDecision(s,p){
   const st=styles[p.style]||styles.mixed,diff=DIFFICULTY[s.difficulty]||1;
+  const ad=computeAdaptation(s);
+  const effBluff=Math.min(0.45,st.bluff*ad.bluffMult);
   const call=amountToCall(s,p),rawStrength=strengthEstimate(s,p),pot=Math.max(s.pot,s.bb);
   const price=call/(pot+call||1);
   const r1=s.rng(),r2=s.rng();
@@ -270,7 +307,7 @@ function aiDecision(s,p){
       const callPct=Math.min(0.7,baseCallPct*Math.max(0.35,Math.min(1.5,(0.16/(price+0.06)))));
       if(rawStrength>0.82&&pfRank<169*0.05&&!p.noReraise&&legal.raise&&r2<st.aggression+0.2){
         action='RAISE';amount=raiseTo(0.85); // 价值 3-Bet（顶端 5%）
-      }else if(!p.noReraise&&legal.raise&&pfRank>169*0.3&&r2<st.bluff*0.18){
+      }else if(!p.noReraise&&legal.raise&&pfRank>169*0.3&&r2<effBluff*0.18){
         action='RAISE';amount=raiseTo(0.85); // 极少量诈唬 3-Bet
       }else if(pfRank<169*callPct||strength>=price*1.15){
         action=legal.call?'CALL':(legal.check?'CHECK':'FOLD');
@@ -281,23 +318,23 @@ function aiDecision(s,p){
   }else{
     const canBetOrRaise=!p.noReraise&&(legal.bet||legal.raise);
     if(call>1e-9){
-      const margin=1.06+Math.max(0,0.5-st.loose)*0.45;
+      const margin=(1.06+Math.max(0,0.5-st.loose)*0.45)*ad.marginMult;
       if(strength>0.72&&canBetOrRaise&&r1<st.aggression*0.6){
         action=legal.raise?'RAISE':'BET';amount=raiseTo(0.65);
       }else if(strength>=price*margin){
         action=legal.call?'CALL':(legal.check?'CHECK':'FOLD');
-      }else if(canBetOrRaise&&strength>=0.26&&r1<st.bluff*0.4){
+      }else if(canBetOrRaise&&strength>=0.26&&r1<effBluff*0.4){
         action=legal.raise?'RAISE':'BET';amount=raiseTo(0.55);
       }else{
         action=legal.check?'CHECK':'FOLD';
       }
     }else{
-      const leadLine=0.54+Math.max(0,0.45-st.loose)*0.25;
+      const leadLine=Math.max(0.42,0.54+Math.max(0,0.45-st.loose)*0.25-ad.valueBoost);
       if(canBetOrRaise&&rawStrength>=leadLine&&r2<Math.min(0.78,st.aggression+0.25)){
         action=legal.bet?'BET':'RAISE';
         const frac=rawStrength>0.8?0.58:(s.board.length===3?0.38:0.5);
         amount=legal.bet?target2(Math.max(s.bb,pot*frac)):raiseTo(frac);
-      }else if(canBetOrRaise&&rawStrength>=0.24&&rawStrength<leadLine&&r2<st.bluff*0.55){
+      }else if(canBetOrRaise&&rawStrength>=0.24&&rawStrength<leadLine&&r2<effBluff*0.55){
         action=legal.bet?'BET':'RAISE';
         amount=legal.bet?target2(Math.max(s.bb,pot*0.4)):raiseTo(0.4);
       }else{
@@ -318,11 +355,11 @@ function applyAction(s,i,action,opts={}){assert(s&&s.status==='playing','当前�
  else throw Error('未知行动：'+A);
  if(p.stack<=1e-9)p.allIn=true;s.toAct=nextSeat(s,i);advanceToActor(s);return {state:s,message:`${p.name} ${A}${paid?` ${paid.toFixed(2)} BB`:''}`,paid,legalActions:s.status==='playing'&&s.toAct>=0&&s.players[s.toAct].isHero?legalActions(s,s.toAct):null};}
 
-function createSession(config={}){const sb=Number(config.sb??.5),bb=Number(config.bb??1),stack=Number(config.stack??100),opponents=Math.max(1,Math.min(8,Number(config.players??5)));assert(sb>0&&bb>sb,'盲注必须满足 0 < SB < BB');assert(stack>=10&&stack<=1000,'初始筹码应为 10–1000 BB');const players=[makePlayer(0,stack,true,'hero')];const style=config.style||'mixed';for(let i=1;i<=opponents;i++){let st=style==='mixed'?['station','tag','lag','nit','passive'][i%5]:style;players.push(makePlayer(i,stack,false,st));}const s={version:'1.2.0',config:clone(config),sb,bb,players,button:-1,handNo:0,completedHands:0,targetHands:Number(config.hands)||0,rebuy:!!config.rebuy,rebuyStack:stack,difficulty:config.difficulty||'intermediate',rng:typeof config.rng==='function'?config.rng:Math.random,handHistory:[],status:'ready'};return startHand(s);}
+function createSession(config={}){const sb=Number(config.sb??.5),bb=Number(config.bb??1),stack=Number(config.stack??100),opponents=Math.max(1,Math.min(8,Number(config.players??5)));assert(sb>0&&bb>sb,'盲注必须满足 0 < SB < BB');assert(stack>=10&&stack<=1000,'初始筹码应为 10–1000 BB');const players=[makePlayer(0,stack,true,'hero')];const style=config.style||'mixed';for(let i=1;i<=opponents;i++){let st=style==='mixed'?['station','tag','lag','nit','passive'][i%5]:style;players.push(makePlayer(i,stack,false,st));}const s={version:'1.3.0',config:clone(config),sb,bb,players,button:-1,handNo:0,completedHands:0,targetHands:Number(config.hands)||0,rebuy:!!config.rebuy,rebuyStack:stack,difficulty:config.difficulty||'intermediate',rng:typeof config.rng==='function'?config.rng:Math.random,handHistory:[],status:'ready'};return startHand(s);}
 function act(session,action,opts={}){return applyAction(session,0,action,opts);}
 function nextHand(session){assert(session.status==='hand-complete','当前手牌尚未结束');return startHand(session);}
 function getState(session){return clone(session);}
-const Game={version:'1.2.0',createSession,act,nextHand,getState,legalActions:(s)=>legalActions(s,s.toAct),amountToCall:(s)=>amountToCall(s,s.players[s.toAct]),evaluate,compareHands,deck,shuffle,equity,potOdds,callEV,allInEV,mdf,breakEvenBluff,spr,ruleOf2,ruleOf4,countOuts,card,rankLabel,suitLabel,
+const Game={version:'1.3.0',createSession,act,nextHand,getState,legalActions:(s)=>legalActions(s,s.toAct),amountToCall:(s)=>amountToCall(s,s.players[s.toAct]),evaluate,compareHands,deck,shuffle,equity,potOdds,callEV,allInEV,mdf,breakEvenBluff,spr,ruleOf2,ruleOf4,countOuts,card,rankLabel,suitLabel,computeHeroRead,computeAdaptation,
  _debug:{buildSidePots,showdown,startHand,nextStreet,advanceToActor,aiDecision,applyAction,legalActionsRaw:legalActions,evalFive,strengthEstimate,sanitizeAiDecision}};
 const MathEngine={evaluate,compareHands,equity,potOdds,callEV,allInEV,mdf,breakEvenBluff,spr,ruleOf2,ruleOf4,countOuts,combinations,card,deck,CATEGORY_NAMES};
 root.PokerGameEngine=Game;root.PokerMathEngine=MathEngine;
