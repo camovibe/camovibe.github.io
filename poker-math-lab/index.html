@@ -557,6 +557,8 @@ details.pending-box{display:none}
         <button class="btn secondary small" id="reviewMistakesBtn">错题重练（<span id="mistakeCount">0</span>）</button>
       </div>
 
+      <div class="card span-12" id="accCalcCard" style="margin:12px 0 14px;padding:14px 16px"></div>
+
       <div class="grid" id="mathModules"></div>
 
       <div class="card span-12" id="drillBox" style="margin-top:16px" hidden>
@@ -570,6 +572,11 @@ details.pending-box{display:none}
           <button class="btn danger small" id="dqQuit">退出本组</button>
         </div>
         <div class="drill-feedback" id="dqFeedback" hidden></div>
+        <div id="dqLiveStats" class="muted" style="font-size:12px;margin-top:10px;line-height:1.6"></div>
+        <details id="dqCalcDetails" style="margin-top:10px;border-top:1px dashed var(--line);padding-top:8px;font-size:12.5px">
+          <summary style="cursor:pointer;color:var(--text)" id="dqCalcSummary">提分速查：加载中…</summary>
+          <div id="dqCalcBody" style="margin-top:8px"></div>
+        </details>
       </div>
 
       <div class="card span-12" style="margin-top:16px">
@@ -947,12 +954,176 @@ async function refreshMathAcc(){
   MODULES13.forEach((m,i)=>{
     if(!m.drill)return;
     const rec=drills.filter(d=>d.module===m.drill);
-    const txt=rec.length?`${Math.round(rec.filter(d=>d.correct).length/rec.length*100)}% · ${rec.length}题`:'未开始';
+    let txt='未开始';
+    if(rec.length){
+      const acc=Math.round(rec.filter(d=>d.correct).length/rec.length*100)+'%';
+      const r50=rec.slice(-50),rAcc=Math.round(r50.filter(d=>d.correct).length/r50.length*100)+'%';
+      txt=rec.length>=20?`${acc} · 近50:${rAcc}`:`${acc} · ${rec.length}题`;
+    }
     $$(`[data-acc="${i}"]`).forEach(el=>el.textContent=txt);
   });
   const total=drills.length,ok=drills.filter(d=>d.correct).length;
   $('#homeAccuracy').textContent=total?Math.round(ok/total*100)+'%':'—';
   markLessonsSeen();refreshMistakeSummary(drills);
+  updateAccCalcCard(drills);
+  refreshDrillLiveStats(drills);
+}
+
+
+/* ---------- 正确率提升测算器 + 学习版游戏机制（Ghost / So Close / 无惩罚连对） ---------- */
+function computeAccuracyStats(drills){
+  const arr=(drills||[]).slice().sort((a,b)=>(a.id||0)-(b.id||0));
+  const N=arr.length,OK=arr.filter(d=>d.correct).length;
+  const recent=arr.slice(-100),rN=recent.length,rOK=recent.filter(d=>d.correct).length;
+  let run=0,best=0;
+  for(const d of arr){if(d.correct){run++;if(run>best)best=run;}else run=0;}
+  return {N,OK,acc:N?OK/N:null,rN,rOK,recentAcc:rN?rOK/rN:null,curStreak:run,bestStreak:best};
+}
+function calcAccuracyProjection(OK,N,m,p){
+  m=Math.max(1,Math.round(m));p=Math.max(0,Math.min(1,p));
+  const k=Math.max(0,Math.min(m,Math.round(m*p))); // 取整数答对数，保证用户看到的数字代入公式可精确复算
+  const A0=N>0?OK/N:null;
+  const A1=(OK+k)/(N+m);
+  return {m,k,A0,A1,deltaPt:A0!=null?(A1-A0)*100:null};
+}
+function calcTargetNeeded(OK,N,targetPct,p){
+  const T=targetPct/100;
+  if(N>0&&OK/N>=T-1e-9)return {status:'already',m:0,kMin:0};
+  if(!(p>T+1e-9))return {status:'unreachable',m:null,kMin:null};
+  const m=Math.max(1,Math.ceil((T*N-OK)/(p-T)-1e-9));
+  const kMin=Math.max(0,Math.ceil(T*(N+m)-OK-1e-9));
+  return {status:'ok',m,kMin,finalAcc:(OK+kMin)/(N+m)};
+}
+
+const CALC_DEFAULT={scope:'global',modIdx:0,p:85,m:50,target:85};
+function getCalcState(){
+  if(!state.accCalc)state.accCalc=Object.assign({},CALC_DEFAULT);
+  if(state.accCalcModIdx!=null&&state.accCalc.scope==='module'&&!state.accCalc.userPickedMod)state.accCalc.modIdx=state.accCalcModIdx;
+  return state.accCalc;
+}
+function fmtPt(v){return (v>=0?'+':'')+v.toFixed(2)+' pt';}
+
+function ensureAccCalcCardShell(){
+  const box=$('#accCalcCard');if(!box||box.dataset.ready)return;
+  box.dataset.ready='1';
+  const selOpts=MODULES13.map((x,i)=>`<option value="${i}">${x.num} ${x.name}</option>`).join('');
+  box.innerHTML=`
+    <div class="section-head"><h3 style="margin:0;font-size:15px">正确率提升测算器</h3><span>ACCURACY PROJECTOR</span></div>
+    <div class="muted" style="font-size:11.5px;margin:4px 0 10px">历史总账像大船掉头：基数越大，同样表现带来的提升越小。这里同时给你「近期真实水平」和「拉历史总账的精确账本」。</div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+      <button type="button" class="btn small" id="accScopeGlobal" data-calc-scope="global">全局总正确率</button>
+      <button type="button" class="btn small secondary" id="accScopeModule" data-calc-scope="module">单课程测算</button>
+      <select id="accCalcModSel" style="font-size:16px;padding:5px 8px;border-radius:8px;background:var(--bg);color:var(--text);border:1px solid var(--line-strong);display:none">${selOpts}</select>
+    </div>
+    <div class="notice" id="accCalcNotice" style="margin-bottom:10px;font-size:12px;line-height:1.75"></div>
+    <div class="eyebrow" style="font-size:11px;margin-bottom:4px">速查表：再刷这些题，预计能提升多少 pt（百分点）</div>
+    <div style="overflow-x:auto"><table class="stat-table" id="accCalcMatrix" style="width:100%;table-layout:fixed;font-size:11px;margin-bottom:12px"></table></div>
+    <div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px">
+      <div style="font-size:12.5px" id="accCustomLabel"></div>
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:8px">
+        <label style="font-size:12px;flex:1 1 140px">未来正确率 <span id="accPLabel" class="mono"></span><input type="range" id="accCalcPR" min="50" max="100" step="1" value="85" data-calc-p="1" style="width:100%"></label>
+        <label style="font-size:12px;flex:1 1 140px">再刷题量 <span id="accMLabel" class="mono"></span><input type="range" id="accCalcMR" min="10" max="500" step="10" value="50" data-calc-m="1" style="width:100%"></label>
+      </div>
+      <div style="font-size:12px;margin-top:6px" class="muted">快捷题量：<button type="button" class="btn subtle" data-calc-setm="10" style="padding:2px 7px">10</button> <button type="button" class="btn subtle" data-calc-setm="30" style="padding:2px 7px">30</button> <button type="button" class="btn subtle" data-calc-setm="50" style="padding:2px 7px">50</button> <button type="button" class="btn subtle" data-calc-setm="100" style="padding:2px 7px">100</button> <button type="button" class="btn subtle" data-calc-setm="200" style="padding:2px 7px">200</button>
+      <button type="button" class="btn subtle" id="accCalcUseRecentP" style="padding:2px 7px;margin-left:6px">按近期水平</button></div>
+      <div id="accCalcLiveResult" style="margin-top:8px;font-size:13px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.03)"></div>
+    </div>
+    <div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;font-size:12.5px">
+        <span id="accTargetTitle"><b>反向算：拉到目标线还需多少题</b></span>
+        <span style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
+          <button type="button" class="btn subtle" data-calc-target="80" style="padding:2px 7px">80%</button>
+          <button type="button" class="btn subtle" data-calc-target="85" style="padding:2px 7px">85%</button>
+          <button type="button" class="btn subtle" data-calc-target="90" style="padding:2px 7px">90%</button>
+          <input type="number" id="accCalcTargetInput" value="85" min="1" max="99" step="1" inputmode="numeric" style="width:62px;font-size:16px;padding:3px 5px;border-radius:6px;background:var(--bg);color:var(--text);border:1px solid var(--line-strong)">
+        </span>
+      </div>
+      <div id="accCalcTargetResult" style="font-size:12.5px;margin-top:8px;line-height:1.75"></div>
+      <div class="muted" style="font-size:11px;margin-top:6px">公式：还需题量 m = (目标T×当前题数N − 当前对题OK) ÷ (未来正确率p − 目标T)，仅当 p &gt; T 时有解；答对数按整数向上取整保证精确达标。</div>
+    </div>`;
+}
+
+let accCalcSeq=0,accCalcCache=[];
+async function refreshAccCalcFromDB(){
+  const seq=++accCalcSeq;
+  let drills=[];try{if(DB())drills=await DB().listDrills();}catch(e){}
+  if(seq!==accCalcSeq)return;
+  accCalcCache=drills;updateAccCalcCard(drills);
+}
+function updateAccCalcCard(drills){
+  ensureAccCalcCardShell();
+  if(drills)accCalcCache=drills;else drills=accCalcCache;
+  const cs=getCalcState();
+  const mod=MODULES13[cs.modIdx]||MODULES13[0];
+  const pool=cs.scope==='module'?drills.filter(d=>d.module===mod.drill):drills;
+  const st=computeAccuracyStats(pool);
+  const p=cs.p/100,m=cs.m;
+  const proj=calcAccuracyProjection(st.OK,st.N,m,p);
+  const scopeDesc=cs.scope==='module'?`本课程「${mod.name}」`:'全局总正确率';
+
+  const bgBtn=$('#accScopeGlobal'),bmBtn=$('#accScopeModule');
+  if(bgBtn){bgBtn.className='btn small '+(cs.scope==='global'?'':'secondary');bmBtn.className='btn small '+(cs.scope==='module'?'':'secondary');}
+  const sel=$('#accCalcModSel');
+  if(sel){sel.style.display=cs.scope==='module'?'inline-block':'none';if(document.activeElement!==sel)sel.value=String(cs.modIdx);}
+
+  const rRecentTxt=st.recentAcc!=null?`${(st.recentAcc*100).toFixed(1)}%（近 ${st.rN} 题对 ${st.rOK} 题）`:'—';
+  $('#accCalcNotice').innerHTML=`<b>${scopeDesc}</b>：累计 <b class="mono">${st.OK}/${st.N}</b>（正确率 <b class="mono">${st.acc!=null?(st.acc*100).toFixed(2):'—'}%</b>）　｜　<b>近期水平</b>：${rRecentTxt}　｜　🔥 连对 <b>${st.curStreak}</b>（最佳 ${st.bestStreak}）`;
+
+  const ms=[10,30,50,100];
+  const matrixRows=ms.map(mm=>{
+    const cells=[1,0.9,0.8].map(pp=>{
+      const r=calcAccuracyProjection(st.OK,st.N,mm,pp);
+      return `<td style="text-align:center;padding:6px 2px"><b class="${r.deltaPt==null||r.deltaPt>=0?'green':'orange'}">${r.deltaPt!=null?fmtPt(r.deltaPt):'—'}</b><div class="muted" style="font-size:10px">对${r.k}/${mm}→${(r.A1*100).toFixed(2)}%</div></td>`;
+    }).join('');
+    return `<tr><td style="padding:6px 2px;font-weight:700">${mm}题</td>${cells}</tr>`;
+  }).join('');
+  $('#accCalcMatrix').innerHTML=`<thead><tr><th style="width:14%">再刷量</th><th style="width:28.6%">全对</th><th style="width:28.7%">九成对</th><th style="width:28.7%">八成对</th></tr></thead><tbody>${matrixRows}</tbody>`;
+
+  const pr=$('#accCalcPR'),mr=$('#accCalcMR');
+  if(pr&&Number(pr.value)!==cs.p)pr.value=String(cs.p);
+  if(mr&&Number(mr.value)!==cs.m)mr.value=String(cs.m);
+  $('#accPLabel').textContent=cs.p+'%';$('#accMLabel').textContent=cs.m+' 题';
+  const actualRate=(proj.k/m*100).toFixed(1);
+  const rateGapNote=Math.abs(proj.k/m-p)>0.001?`<span class="orange">（${m} 题整数取整后实际为 ${proj.k}/${m}=${actualRate}%）</span>`:`（实际 ${proj.k}/${m}=${actualRate}%）`;
+  $('#accCustomLabel').innerHTML=`自定义：假设未来正确率 <b class="mono">${cs.p}%</b>，再刷 <b class="mono">${m}</b> 题 → 预计答对 <b class="mono">${proj.k}</b> 题 ${rateGapNote}`;
+  $('#accCalcLiveResult').innerHTML=`${proj.A0!=null?`总正确率 <b class="mono">${(proj.A0*100).toFixed(2)}%</b> → <b class="mono" style="font-size:17px">${(proj.A1*100).toFixed(2)}%</b>（<b class="${proj.deltaPt>=0?'green':'orange'}">${fmtPt(proj.deltaPt)}</b>）`:`首刷后正确率约为 <b>${(proj.A1*100).toFixed(2)}%</b>`}
+    ${proj.A0!=null&&p<proj.A0?`<div class="muted" style="font-size:11px;margin-top:4px">提示：假设正确率低于当前历史均值，总正确率会被稀释拉低。</div>`:''}`;
+
+  $('#accTargetTitle').innerHTML=`<b>反向算：${scopeDesc}拉到目标线</b>`;
+  const ti=$('#accCalcTargetInput');
+  if(ti&&document.activeElement!==ti&&Number(ti.value)!==cs.target)ti.value=String(cs.target);
+  const t=calcTargetNeeded(st.OK,st.N,cs.target,p);
+  let targetHtml='';
+  if(t.status==='already')targetHtml=`<span class="green">✓ 当前累计正确率已达到 ${cs.target}% 目标，继续保持即可。</span>`;
+  else if(t.status==='unreachable')targetHtml=`<b class="orange">按假设未来正确率 ${cs.p}%，数学上永远追不上目标 ${cs.target}%。</b><div class="muted" style="font-size:11.5px;margin-top:4px">原因：未来正确率必须高于目标线才能把均值往上拉，否则会无限趋近 ${cs.p}% 而永远够不到 ${cs.target}%。请先提高近期正确率，或降低目标线。</div>`;
+  else targetHtml=`还需再刷约 <b class="mono orange" style="font-size:18px">${t.m}</b> 题。精确口径：这 ${t.m} 题里<b>至少答对 ${t.kMin} 题</b>（正确率 ≥${(t.kMin/t.m*100).toFixed(1)}%），总正确率即达 <b>${(t.finalAcc*100).toFixed(2)}%</b>（≥${cs.target}%）。`;
+  $('#accCalcTargetResult').innerHTML=targetHtml;
+}
+
+async function refreshDrillLiveStats(preloaded){
+  const el=$('#dqLiveStats');if(!el)return;
+  const d=state.drill;
+  if(!d){el.textContent='';const s=$('#dqCalcSummary');if(s)s.textContent='提分速查';const b=$('#dqCalcBody');if(b)b.innerHTML='';return;}
+  const drills=preloaded||(DB()?await DB().listDrills():[]);
+  if(state.drill!==d)return; // 期间换题/退出则丢弃过期结果
+  const g=computeAccuracyStats(drills);
+  const modRec=d.module!=='mistake'?drills.filter(x=>x.module===d.module):drills;
+  const modSt=computeAccuracyStats(modRec);
+  const modR=modRec.slice(-50),modRAcc=modR.length?modR.filter(x=>x.correct).length/modR.length:null;
+  el.innerHTML=`🔥 全局连对 <b>${g.curStreak}</b> 题（最佳 ${g.bestStreak}）　·　本课累计 ${modSt.acc!=null?(modSt.acc*100).toFixed(1):'—'}%（${modSt.N}题）${modRAcc!=null?`　·　近 ${modR.length} 题 ${(modRAcc*100).toFixed(1)}%`:''}`;
+
+  const sum=$('#dqCalcSummary'),body=$('#dqCalcBody');
+  if(!sum||!body)return;
+  const rModFull=calcAccuracyProjection(modSt.OK,modSt.N,30,1),rGlobFull=calcAccuracyProjection(g.OK,g.N,30,1);
+  sum.textContent=`提分速查：再刷 30 题全对 → 本课 ${rModFull.deltaPt!=null?fmtPt(rModFull.deltaPt):'首刷即 '+((rModFull.A1*100).toFixed(0))+'%'} ｜ 全局 ${rGlobFull.deltaPt!=null?fmtPt(rGlobFull.deltaPt):'首刷即 '+((rGlobFull.A1*100).toFixed(0))+'%'}（点开看表）`;
+  const rows=[10,30,50].map(mm=>{
+    const a=calcAccuracyProjection(modSt.OK,modSt.N,mm,1);
+    const b=modSt.recentAcc!=null?calcAccuracyProjection(modSt.OK,modSt.N,mm,modSt.recentAcc):null;
+    return `<tr><td style="padding:6px 2px;font-weight:700">${mm}题</td><td style="text-align:center;padding:6px 2px"><b>${a.deltaPt!=null?fmtPt(a.deltaPt):'首刷'}</b><div class="muted" style="font-size:10px">对${a.k}/${mm}→${(a.A1*100).toFixed(1)}%</div></td><td style="text-align:center;padding:6px 2px">${b?`<b>${b.deltaPt!=null?fmtPt(b.deltaPt):'首刷'}</b><div class="muted" style="font-size:10px">对${b.k}/${mm}→${(b.A1*100).toFixed(1)}%</div>`:'<span class="muted">—</span>'}</td></tr>`;
+  }).join('');
+  body.innerHTML=`<div class="muted" style="margin-bottom:4px">当前本课「${d.name}」：累计 N=${modSt.N}、已答对 OK=${modSt.OK}（纯数学预估，不改历史记录）</div>
+    <table class="stat-table" style="width:100%;table-layout:fixed;font-size:11px"><thead><tr><th style="width:18%">再刷量</th><th style="width:41%;text-align:center">若全对</th><th style="width:41%;text-align:center">按近期水平</th></tr></thead><tbody>${rows}</tbody></table>
+    <div style="margin-top:6px"><button type="button" class="btn subtle" data-open-acc-calc="1">打开上方完整测算器（自定义与追目标）</button></div>`;
 }
 
 /* ---------- 微课与错题重练 ---------- */
@@ -1023,7 +1194,7 @@ async function startMistakeReview(){
     if(items.length>=20)break;
   }
   if(!items.length){toast('目前没有错题记录，继续保持！');return;}
-  state.drill={module:'mistake',name:`错题重练（${items.length} 题）`,set:items,idx:0,correct:0,done:false};
+  state.drill={module:'mistake',name:`错题重练（${items.length} 题）`,set:items,idx:0,correct:0,done:false,wrongInSet:[],times:[]};
   $('#drillBox').hidden=false;$('#drillTitle').textContent=state.drill.name;$('#dqNext').textContent='下一题 →';
   renderDrillQ();
   setTimeout(()=>$('#drillBox').scrollIntoView({behavior:'smooth',block:'start'}),60);
@@ -1337,7 +1508,8 @@ function startDrill(idx){
   if(!window.PokerDrills){toast('练习题库 math-drills.js 未加载');return;}
   const m=MODULES13[idx];if(!m||!m.drill)return;
   if(state.view!=='math')navigate('math');
-  state.drill={module:m.drill,name:m.name,set:PokerDrills.makeSet(m.drill,10).map(q=>(q.module?Object.assign({},q,{module:q.module}):Object.assign({},q,{module:m.drill}))),idx:0,correct:0,done:false};
+  state.accCalcModIdx=idx;
+  state.drill={module:m.drill,moduleIdx:idx,name:m.name,set:PokerDrills.makeSet(m.drill,10).map(q=>(q.module?Object.assign({},q,{module:q.module}):Object.assign({},q,{module:m.drill}))),idx:0,correct:0,done:false,wrongInSet:[],times:[]};
   $('#drillBox').hidden=false;$('#drillTitle').textContent=m.name;$('#dqNext').textContent='下一题 →';
   renderDrillQ();
   setTimeout(()=>$('#drillBox').scrollIntoView({behavior:'smooth',block:'start'}),60);
@@ -1370,6 +1542,7 @@ function renderDrillQ(){
     area.innerHTML=`<input class="drill-input" id="dqInput" type="number" step="any" placeholder="输入数值答案${q.unit?'（'+q.unit+'）':''}" inputmode="decimal">`;
     setTimeout(()=>$('#dqInput')?.focus(),60);
   }
+  refreshDrillLiveStats();
 }
 function submitDrill(){
   const d=state.drill;if(!d)return;const q=d.set[d.idx];let input;
@@ -1384,24 +1557,69 @@ function submitDrill(){
   const elapsed=d.qStartAt?Math.max(100,Date.now()-d.qStartAt):null;
   const parSec=(MODULES13.find(x=>x.drill===(q.module||d.module))||{}).par||null;
   if(g.correct)d.correct++;
+  if(!d.wrongInSet)d.wrongInSet=[];
+  if(!g.correct)d.wrongInSet.push(q);
+  if(elapsed)d.times=(d.times||[]).concat(elapsed);
+  const curD=d;
   try{DB().addDrill({module:q.module||d.module,kind:q.kind,correct:g.correct,input:Number(input),answer:q.answer,timeMs:elapsed,
     question:String(q.question||'').replace(/<[^>]+>/g,'').slice(0,300),
-    snap:{module:q.module||d.module,kind:q.kind,question:q.question,answer:q.answer,tolerance:q.tolerance||0,unit:q.unit||'',choices:q.choices||null,explain:q.explain,scen:q.scen||null}}).then(()=>refreshMistakeSummary()).catch(()=>{});}catch(e){}
+    snap:{module:q.module||d.module,kind:q.kind,question:q.question,answer:q.answer,tolerance:q.tolerance||0,unit:q.unit||'',choices:q.choices||null,explain:q.explain,scen:q.scen||null}}).then(newId=>{if(newId!=null){(curD.addedIds||(curD.addedIds=[])).push(newId);}refreshMistakeSummary();refreshMathAcc();}).catch(()=>{});}catch(e){}
   const fb=$('#dqFeedback');fb.hidden=false;fb.className='drill-feedback '+(g.correct?'ok':'no');
   const timeNote=elapsed?`<span class="muted" style="font-size:12px;margin-left:8px">用时 ${(elapsed/1000).toFixed(1)}s${parSec?`（目标 ≤${parSec}s）`:''}</span>`:'';
   fb.innerHTML=`<div style="font-size:14px;margin-bottom:8px"><b>${g.correct?'✓ 回答正确':'✗ 答错了，来看拆解'}</b>　正确答案：<b class="mono">${q.kind==='choice'?q.choices[q.answer]:q.answer+(q.unit||'')}</b>${timeNote}</div>`+formatExplain(q.explain);
   $('#dqSubmit').hidden=true;$('#dqNext').hidden=false;
   if(d.idx>=d.set.length-1)$('#dqNext').textContent='查看成绩 →';
 }
-function nextDrill(){
+async function nextDrill(){
   const d=state.drill;if(!d)return;
   if(d.idx>=d.set.length-1){
-    const score=d.correct;
-    $('#dqText').innerHTML=`本组完成：<b class="mono" style="font-size:24px">${score} / ${d.set.length}</b>　正确率 ${Math.round(score/d.set.length*100)}%`;
-    $('#dqAnswerArea').innerHTML='';$('#dqFeedback').hidden=true;$('#dqNext').hidden=true;$('#dqSubmit').hidden=true;
-    $('#drillProgress').textContent='已完成';state.drill=null;refreshMathAcc();refreshHome();return;
+    const score=d.correct,total=d.set.length;
+    $('#dqText').innerHTML=`本组完成：<b class="mono" style="font-size:24px">${score} / ${total}</b>　正确率 ${Math.round(score/total*100)}%`;
+    $('#drillProgress').textContent='已完成';$('#dqNext').hidden=true;$('#dqSubmit').hidden=true;
+    state.drill=null;refreshHome();
+    let drills=[];try{if(DB())drills=await DB().listDrills();}catch(e){}
+    const modId=d.module!=='mistake'?d.module:null;
+    const rec=modId?drills.filter(x=>x.module===modId):drills;
+    const idSet=new Set(d.addedIds||[]);
+    const prevRec=idSet.size?rec.filter(x=>!idSet.has(x.id)):rec.slice(0,Math.max(0,rec.length-total)); // 优先按新写入 id 精确排除本组
+    const histAcc=prevRec.length?prevRec.filter(x=>x.correct).length/prevRec.length:null;
+    const mMeta=modId?MODULES13.find(x=>x.drill===modId):null;
+    const tierTarget=mMeta?[70,75,80][mMeta.tier]/100:0.8;
+    const tierName=mMeta?`本层 LV 参考线 ${Math.round(tierTarget*100)}%`:'熟练目标 80%';
+    const targetRight=Math.ceil(tierTarget*total-1e-9);
+    const diff=targetRight-score;
+    const times=d.times||[];const avgSec=times.length?times.reduce((a,b)=>a+b,0)/times.length/1000:null;
+    const st=computeAccuracyStats(drills);
+    let cmpHtml='';
+    if(histAcc!=null){
+      const diffPt=(score/total-histAcc)*100;
+      cmpHtml+=`<div>📊 <b>和过去的自己比</b>：本组 ${Math.round(score/total*100)}% vs 本课此前均值 ${pct(histAcc)}（<b class="${diffPt>=0?'green':'orange'}">${diffPt>=0?'+':''}${fmt(diffPt,1)} pt</b>）${avgSec!=null?` · 本组均时 ${fmt(avgSec,1)}s（目标 ≤${mMeta?mMeta.par:'—'}s）`:''}</div>`;
+    }
+    cmpHtml+=`<div style="margin-top:6px">🎯 <b>${tierName}</b>：${total} 题需答对 <b>${targetRight}</b> 题 → ${diff<=0?`<span class="green">已达成${diff<0?`（超出 ${-diff} 题）`:''}</span>`:`<b class="orange">还差 ${diff} 题</b>${diff<=2?'，就差一点，建议趁热打铁再来一组':'，先消化错题再冲'}`}</div>`;
+    cmpHtml+=`<div style="margin-top:6px">🔥 <b>精准连对</b>：当前连续答对 <b>${st.curStreak}</b> 题（历史最佳 ${st.bestStreak} 题${st.bestStreak>st.curStreak&&st.bestStreak-st.curStreak<=3&&st.curStreak>=3?`，再对 ${st.bestStreak-st.curStreak} 题就追平纪录`:''}）</div>`;
+    const fb=$('#dqFeedback');fb.hidden=false;fb.className='drill-feedback ok';
+    fb.innerHTML=cmpHtml;
+    const area=$('#dqAnswerArea');
+    area.innerHTML=`<div class="setup-actions" style="justify-content:flex-start;flex-wrap:wrap;margin-top:4px">
+      <button type="button" class="btn" id="setAgainBtn">${d.module==='mistake'?'再来一组错题卷':'立即再来一组（同模块）'}</button>
+      ${d.wrongInSet&&d.wrongInSet.length?`<button type="button" class="btn secondary" id="setWrongBtn">重练本组错的 ${d.wrongInSet.length} 题</button>`:''}
+      <button type="button" class="btn subtle" data-open-acc-calc="1">查看提分测算</button>
+    </div>`;
+    $('#setAgainBtn').addEventListener('click',()=>{
+      if(d.module==='mistake')startMistakeReview();
+      else startDrill(d.moduleIdx!=null?d.moduleIdx:MODULES13.findIndex(x=>x.drill===d.module));
+    });
+    const swb=$('#setWrongBtn');
+    if(swb)swb.addEventListener('click',()=>startCustomSet(d.wrongInSet.slice(),`本组错题重练（${d.wrongInSet.length} 题）`));
+    refreshMathAcc();
+    return;
   }
   d.idx++;renderDrillQ();
+}
+function startCustomSet(questions,name){
+  state.drill={module:'mistake',name,set:questions.map(q=>Object.assign({},q)),idx:0,correct:0,done:false,wrongInSet:[],times:[]};
+  $('#drillBox').hidden=false;$('#drillTitle').textContent=name;$('#dqNext').textContent='下一题 →';
+  renderDrillQ();
 }
 $('#dqSubmit').addEventListener('click',submitDrill);
 $('#dqNext').addEventListener('click',nextDrill);
@@ -2096,6 +2314,28 @@ $('#clearData').addEventListener('click',()=>{
 
 /* ---------- 帮助与初始化 ---------- */
 $('#levelPill').addEventListener('click',showLevelDetail);
+ensureAccCalcCardShell();
+document.addEventListener('click',e=>{
+  const sc=e.target.closest('[data-calc-scope]');
+  if(sc){const cs=getCalcState();cs.scope=sc.dataset.calcScope;if(cs.scope==='module'){if(state.drill&&state.drill.module!=='mistake'){cs.modIdx=MODULES13.findIndex(x=>x.drill===state.drill.module);}else if(state.accCalcModIdx!=null){cs.modIdx=state.accCalcModIdx;}cs.userPickedMod=true;}updateAccCalcCard();return;}
+  const sm=e.target.closest('[data-calc-setm]');
+  if(sm){getCalcState().m=Number(sm.dataset.calcSetm);updateAccCalcCard();return;}
+  const tg=e.target.closest('[data-calc-target]');
+  if(tg){getCalcState().target=Number(tg.dataset.calcTarget);updateAccCalcCard();return;}
+  if(e.target.id==='accCalcUseRecentP'){
+    const cs=getCalcState();const mod=MODULES13[cs.modIdx]||MODULES13[0];
+    const pool=cs.scope==='module'?accCalcCache.filter(x=>x.module===mod.drill):accCalcCache;
+    const st=computeAccuracyStats(pool);
+    if(st.recentAcc!=null){cs.p=Math.round(st.recentAcc*100);updateAccCalcCard();}else toast('该范围还没有近期题目记录');
+    return;
+  }
+  const oc=e.target.closest('[data-open-acc-calc]');
+  if(oc){const c=$('#accCalcCard');if(c){c.scrollIntoView({behavior:'smooth',block:'start'});c.style.boxShadow='0 0 0 2px var(--orange)';setTimeout(()=>{c.style.boxShadow='';},1200);}}
+});
+$('#accCalcPR').addEventListener('input',e=>{getCalcState().p=Number(e.target.value);updateAccCalcCard();});
+$('#accCalcMR').addEventListener('input',e=>{getCalcState().m=Number(e.target.value);updateAccCalcCard();});
+$('#accCalcModSel').addEventListener('change',e=>{const cs=getCalcState();cs.modIdx=Number(e.target.value);cs.userPickedMod=true;updateAccCalcCard();});
+$('#accCalcTargetInput').addEventListener('input',e=>{const v=Math.max(1,Math.min(99,Number(e.target.value)||80));getCalcState().target=v;const drills=accCalcCache;updateAccCalcCard(drills);});
 document.addEventListener('click',e=>{const b=e.target.closest('[data-combat-detail]');if(b)showLevelDetail();});
 $('#helpBtn').addEventListener('click',()=>showModal('Poker Math Lab V2.3',
   '<p><b>微课与细拆讲解</b>：13 个模块全部配了短微课（卡片右下角「📖 微课」），做题答完给出「思路 / 计算 / 速记与避坑」三段式细拆讲解，还有错题重练。</p>'
@@ -2106,10 +2346,10 @@ $('#helpBtn').addEventListener('click',()=>showModal('Poker Math Lab V2.3',
   +'<p><b>双轨实力</b>：顶部 LV 是「训练等级」（题库正确率+模拟手数，只升不降的徽章）；首页/画像页的「实战战力分」才是按牌桌纪律实时计算的动态实力（带置信区间、真实世界参考分位与名实一致性诊断）。点击等级胶囊查看对照表。</p>','知道了'
 ));
 
-checkDeps();renderModuleTiles();refreshHome();markLessonsSeen();refreshMistakeSummary();
+checkDeps();renderModuleTiles();refreshHome();markLessonsSeen();refreshMistakeSummary();refreshMathAcc();
 refreshBackupUI();if(DB()&&DB().requestPersistence)DB().requestPersistence().then(()=>refreshBackupUI());
 if(location.hash&&$('#view-'+location.hash.slice(1)))navigate(location.hash.slice(1));
-window.PokerMathLabUI={navigate,toast,refreshStats,refreshHome,getSession:()=>state.session,downloadBackup,computeCombatPower,evalLevel,COMBAT_TIERS};
+window.PokerMathLabUI={navigate,toast,refreshStats,refreshHome,getSession:()=>state.session,downloadBackup,computeCombatPower,evalLevel,COMBAT_TIERS,computeAccuracyStats,calcAccuracyProjection,calcTargetNeeded};
 })();
 </script>
 </body>
