@@ -94,6 +94,27 @@
     },
     listSessions() { return open().then(db => reqToPromise(db.transaction('sessions').objectStore('sessions').getAll())); },
     addHand(rec) { if (!rec.ts) rec.ts = Date.now(); return open().then(db => reqToPromise(db.transaction('hands', 'readwrite').objectStore('hands').add(rec))); },
+    /* 非破坏批量更新：按已有主键 id put 回原记录（用于补写 evq 分析字段，绝不改 id/ts/盈亏）。
+       单事务内同步循环发出所有 put，任何一条失败整批回滚，不留下半批状态。 */
+    putHands(list) {
+      if (!Array.isArray(list) || !list.length) return Promise.resolve(0);
+      for (const r of list) if (r == null || r.id == null) return Promise.reject(new Error('putHands 要求每条记录必须带有已有 id'));
+      return atomicWrite(['hands'], {
+        result: list.length,
+        run(stores, fail) {
+          try {
+            for (const rec of list) {
+              const req = stores.hands.put(rec);
+              req.onerror = e => { e.preventDefault && e.preventDefault(); fail(req.error); };
+            }
+          } catch (e) { fail(e); }
+        }
+      });
+    },
+    putHand(rec) {
+      if (rec == null || rec.id == null) return Promise.reject(new Error('putHand 要求记录带有已有 id'));
+      return DB.putHands([rec]);
+    },
     listHands(sessionId) { return open().then(db => { const store = db.transaction('hands').objectStore('hands'); if (sessionId == null) return reqToPromise(store.getAll()); return reqToPromise(store.index('sessionId').getAll(IDBKeyRange.only(sessionId))); }); },
     countHands() { return open().then(db => reqToPromise(db.transaction('hands').objectStore('hands').count())); },
     addDrill(rec) { if (!rec.ts) rec.ts = Date.now(); return open().then(db => reqToPromise(db.transaction('drills', 'readwrite').objectStore('drills').add(rec))); },
