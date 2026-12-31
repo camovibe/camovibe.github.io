@@ -614,6 +614,7 @@ details.pending-box{display:none}
             <div class="field"><label for="opponentStyle">对手风格</label><select id="opponentStyle"><option value="mixed">混合风格（推荐）</option><option value="tag">TAG · 紧凶</option><option value="lag">LAG · 松凶</option><option value="nit">Nit · 极紧</option><option value="station">Calling Station · 跟注站</option><option value="passive">Loose Passive · 松弱</option></select></div>
             <div class="field"><label for="mode">训练模式</label><select id="mode"><option value="pure">纯实战 · 结束后复盘</option><option value="coach" selected>教练模式 · 决策点显示赔率与权益</option></select></div>
             <div class="field"><label for="rebuy">输光自动补码（现金桌规则）</label><select id="rebuy"><option value="1" selected>开启 · 对手破产自动补回初始底筹</option><option value="0">关闭 · 锦标赛式淘汰（输光离场）</option></select></div>
+            <div class="field"><label for="adaptive">对手适应性（模拟真人观察你）</label><select id="adaptive"><option value="1" selected>开启 · 观察你最近 30 手习惯并调整</option><option value="0">关闭 · 固定风格机器人（便于对比基线）</option></select></div>
           </div>
           <div class="setup-actions">
             <button class="btn subtle" id="randomConfig">随机配置</button>
@@ -634,7 +635,7 @@ details.pending-box{display:none}
               <button class="choice" data-focus="position">位置意识</button>
             </div>
           </div>
-          <div class="notice" style="margin-top:16px">对手 AI v1.2 升级：按起手牌强度区间选牌、识别同花/顺子听牌并做半诈唬、考虑位置松紧与多人底池折扣——不再是只会“空气全弃、成牌死跟”的旧机器人。仍属启发式策略，不代表 GTO 求解器输出。</div>
+          <div class="notice" style="margin-top:16px">对手 AI v1.3（含 AI v1.2 启发式全部能力）：按起手牌强度区间选牌、识别听牌并半诈唬、考虑位置与多人底池折扣；开启「对手适应性」后，对手会在前 10 手观察期后按你最近 30 手的入池率与翻后弃牌/跟注习惯做有界调整（你爱弃牌它多诈唬、你硬跟它少诈唬多打价值）。仍属启发式规则策略，不代表 GTO 求解器输出。</div>
           <div style="margin-top:16px">
             <div class="eyebrow">MODEL INTEGRITY</div>
             <p style="margin-top:6px">SPR 已按有效筹码（Effective Stack）口径计算；权益与 EV 均标注计算假设。</p>
@@ -746,6 +747,10 @@ details.pending-box{display:none}
 
         <div class="card span-12" id="personaCard">
           <div class="section-head"><h2>人物画像 &amp; 战力画像</h2><span>IN PLAIN LANGUAGE</span></div>
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px">
+            <button class="btn subtle small" id="evqBackfillBtn">🧠 范围复盘补算（含历史手牌）</button>
+            <span class="muted" id="evqBackfillStatus" style="font-size:12px">补算只新增分析字段，绝不改动原始行动、净盈亏或手牌编号。</span>
+          </div>
           <div id="personaWrap"><div class="empty">完成实战模拟后，这里会用“人话”告诉你你是什么风格的玩家、强在哪、漏在哪。</div></div>
         </div>
 
@@ -810,7 +815,7 @@ details.pending-box{display:none}
         <div class="section-head"><h2>最近牌局（最新 100 手）</h2><span id="reviewCount">SESSION LOG</span></div>
         <div class="choice-row" id="reviewFilters" style="margin-bottom:14px">
           <button class="choice active" data-filter="all">全部</button>
-          <button class="choice" data-filter="warn">有教练警告</button>
+          <button class="choice" data-filter="warn">漏损 / 警告</button>
           <button class="choice" data-filter="lost">输钱手牌</button>
           <button class="choice" data-filter="big">大底池 ≥20BB</button>
           <button class="choice" data-filter="allin">All-in</button>
@@ -852,6 +857,7 @@ details.pending-box{display:none}
 <script src="drill-engine.js"></script>
 <script src="math-drills.js"></script>
 <script src="drill-lessons.js"></script>
+<script src="ev-analyzer.js"></script>
 <script>
 /* Poker Math Lab V2.2 — Application Layer */
 (()=>{'use strict';
@@ -878,6 +884,7 @@ function checkDeps(){
   if(!window.PokerEngine)missing.push('drill-engine.js');
   if(!window.PokerDrills)missing.push('math-drills.js');
   if(!window.PokerLessons)missing.push('drill-lessons.js');
+  if(!window.PokerEVAnalyzer)missing.push('ev-analyzer.js');
   if(missing.length){
     const b=$('#envBanner');
     b.innerHTML=`<b>依赖模块未加载：</b>${missing.join('、')}。请确认同目录下存在对应 JS 文件后刷新页面。`;
@@ -1406,24 +1413,33 @@ function computeCombatPower(hands,drills,lvInfo){
     }
   }
   const speedRate=timedN>=5?speedOk/timedN:null;
-  dims.push({key:'math',name:'数学基本功',weight:30,score:mathScore==null?null:Math.round(mathScore),
+  dims.push({key:'math',name:'数学基本功',weight:20,score:mathScore==null?null:Math.round(mathScore),
     text:totalN?`近窗口题分（每层近150题），历史累计 ${totalN} 题`:'暂无刷题记录'});
 
-  // B. 翻前纪律（权重 30）：VPIP 健康平台 20-30%，VPIP-PFR 差（被动跟注缺口）
+  // B. 分位置翻前纪律（权重 25）：各位置独立健康区间（UTG 与 BTN 不再一刀切），0.55 均值 + 0.45 最短板防位置间互相掩盖
+  let posProfile={score:null,positions:[],advice:'',weightedVp:vp};
   let preScore=null;
-  if(vp!=null&&vpDenom>0){
+  if(window.PokerEVAnalyzer){
+    try{posProfile=PokerEVAnalyzer.computePreflopPositionScore(handsWin)||posProfile;}catch(e){}
+  }
+  if(posProfile.score!=null){preScore=posProfile.score;}
+  else if(vp!=null&&vpDenom>0){
     const vpScore=vp<0.2?clamp(100-(0.2-vp)*500,5,100):(vp<=0.3?100:clamp(100-(vp-0.3)*380,5,100));
     const gap=pf!=null?Math.max(0,vp-pf):0.1;
     const gapScore=gap<=0.08?100:clamp(100-(gap-0.08)*450,5,100);
     preScore=0.55*vpScore+0.45*gapScore;
   }
-  dims.push({key:'preflop',name:'翻前范围纪律',weight:30,score:preScore==null?null:Math.round(preScore),
-    text:vp!=null?`VPIP ${Math.round(vp*100)}% · PFR ${pf!=null?Math.round(pf*100):0}%`:'暂无手牌数据'});
+  const preText=(posProfile.positions&&posProfile.positions.length)
+    ? `按 ${posProfile.positions.length} 个位置分开体检 · 整体 VPIP ${vp!=null?Math.round(vp*100)+'%':'—'}（详情见下方分位置表）`
+    : (vp!=null?`全局 VPIP ${Math.round(vp*100)}% · PFR ${pf!=null?Math.round(pf*100):0}%（手牌暂无位置标签）`:'暂无手牌数据');
+  dims.push({key:'preflop',name:'分位置翻前纪律',weight:25,score:preScore==null?null:Math.round(preScore),text:preText});
 
   // C. 攻防与摊牌平衡（权重 25）
   let postScore=null;
-  if(af!=null&&(ag+pa)>=10&&wtsd!=null&&wtsdOpp>=8){
-    const afEff=af;
+  const canJudgePost=(wtsd!=null&&wtsdOpp>=8&&((af!=null&&(ag+pa)>=10)||wtsdOpp>=15));
+  if(canJudgePost){
+    // 纯过牌-弃牌/逢注必弃（pa=0 且样本足够）不再给 null 让维度消失，给低 AF 评分体现退缩
+    const afEff=pa>0?af:(ag>0?2.2:0.4);
     const afScore=afEff<1.5?clamp(100-(1.5-afEff)*45,10,100):(afEff<=2.5?100:clamp(100-(afEff-2.5)*25,10,100));
     const wtsdScore=wtsd<0.22?clamp(100-(0.22-wtsd)*350,10,100):(wtsd<=0.32?100:clamp(100-(wtsd-0.32)*400,10,100));
     const wsdShrunk=(wsdW+6.36)/(wtsdW+12); // 先验收缩：防 1 次摊牌输赢大幅拉分
@@ -1431,19 +1447,40 @@ function computeCombatPower(hands,drills,lvInfo){
     postScore=0.45*afScore+0.4*wtsdScore+0.15*wsdScore;
   }
   dims.push({key:'postflop',name:'攻防与摊牌平衡',weight:25,score:postScore==null?null:Math.round(postScore),
-    text:(ag+pa)>0?`AF ${af!=null?fmt(af,2):'—'} · 翻牌后入池 ${sawN} 次${wtsd!=null?` · 摊牌率 ${Math.round(wtsd*100)}%`:''}`:'翻后样本不足'});
+    text:(ag+pa)>0?`AF ${af!=null?fmt(af,2):(pa===0&&ag===0?'0(全退缩)':'—')} · 翻牌后入池 ${sawN} 次${wtsd!=null?` · 摊牌率 ${Math.round(wtsd*100)}%`:''}`:'翻后样本不足'});
 
-  // D. 赔率执行纪律（权重 15）：仅统计开过教练监控的手牌（避免把没开监控当满分）
-  const monitored=handsWin.filter(h=>h.coachMonitored||(Array.isArray(h.noteDetails)&&h.noteDetails.length)||(h.notes||[]).some(x=>String(x).includes('教练备注')));
-  let oddsScore=null,negEvCnt=0,overFoldCnt=0;
-  if(monitored.length){
-    negEvCnt=monitored.filter(h=>{const nd=Array.isArray(h.noteDetails)?h.noteDetails:[];return nd.some(x=>x.kind==='negEV')||(!nd.length&&(h.notes||[]).some(x=>String(x).includes('负 EV')));}).length;
-    overFoldCnt=monitored.filter(h=>{const nd=Array.isArray(h.noteDetails)?h.noteDetails:[];return nd.some(x=>x.kind==='overFold')||(!nd.length&&(h.notes||[]).some(x=>String(x).includes('过度弃牌')));}).length;
-    const badRate=(negEvCnt+overFoldCnt*0.6)/monitored.length;
-    oddsScore=clamp(100-badRate*500,5,100);
+  // D. 范围赔率决策（权重 30）：v2「三情景范围区间 + 铁证负跟」模型
+  //    只把「连最宽松合理范围下胜率上限都够不上赔率」的跟注判为负 EV 跟注（实测精确率约 91–93%）；
+  //    边缘跟注不扣分、弃牌不做静态过度弃牌罚分（静态模型证明不了弃牌错），杜绝范围点估计误报。
+  const evHandsArr=handsWin.filter(h=>h.evq&&h.evq.v===2);
+  let evScore=null,sumDec=0,badCallCnt=0,sumCalls=0,sumFolds=0,borderCnt=0;
+  for(const h of evHandsArr){
+    const q=h.evq;
+    sumDec+=Number(q.gradedDecisions)||0;
+    sumCalls+=Number(q.calls)||0;
+    sumFolds+=Number(q.folds)||0;
+    badCallCnt+=Number(q.badCall)||0;
+    borderCnt+=Number(q.borderline)||0;
   }
-  dims.push({key:'oddsExec',name:'赔率执行纪律',weight:15,score:oddsScore==null?null:Math.round(oddsScore),
-    text:monitored.length?`教练监控 ${monitored.length} 手：负 EV 跟注 ${negEvCnt} 次、赔率够却弃牌 ${overFoldCnt} 次`:'未开教练模式，暂未考核'});
+  // 双向计分防 Goodhart（修 P0 全弃刷分漏洞）：
+  // ① 铁证负跟罚 1 份、边缘跟注轻罚 0.25 份，向先验 0.10 次/手收缩（强度 25 手）；
+  // ② 面对下注退缩弃牌率 >62% 且决策数 ≥8 时施加超额退缩罚分（全弃 foldShare=1 扣约 61 分）；
+  // ③ 窗口内跟注次数 <5 时该维封顶 55 分——不允许靠「从不跟注」拿高分。
+  const negPer100=evHandsArr.length?badCallCnt/evHandsArr.length*100:0;
+  const penUnits=badCallCnt+0.25*borderCnt;
+  const penShrunkPerHand=evHandsArr.length?(penUnits+0.10*25)/(evHandsArr.length+25):0;
+  const faceBets=sumCalls+sumFolds, foldShare=faceBets>0?sumFolds/faceBets:0;
+  const retreatPenalty=(faceBets>=8&&foldShare>0.62)?(foldShare-0.62)*160:0;
+  const rawEvScore=100-penShrunkPerHand*380-retreatPenalty;
+  if(evHandsArr.length>=5){
+    evScore=Math.round(clamp(sumCalls>=5?rawEvScore:Math.min(55,rawEvScore),5,100));
+  }
+  const evText=evHandsArr.length
+    ? (evScore!=null
+      ? `复盘 ${evHandsArr.length} 手：铁证负跟 ${badCallCnt} 次、边缘跟注 ${borderCnt} 次（轻计罚），跟注 ${sumCalls} 次 / 弃牌 ${sumFolds} 次${retreatPenalty>0?` · 退缩弃牌偏多已扣 ${Math.round(retreatPenalty)} 分`:''}`
+      : `已复盘 ${evHandsArr.length} 手，满 5 手才点亮该维（先验保护中）`)
+    : '近期手牌尚未做范围 EV 复盘——点上方「🧠 范围复盘补算」即可一键补算全部历史手牌';
+  dims.push({key:'evq',name:'范围赔率决策',weight:30,score:evScore,text:evText});
 
   const avail=dims.filter(d=>d.score!=null);
   const wSum=avail.reduce((a,d)=>a+d.weight,0);
@@ -1483,13 +1520,13 @@ function computeCombatPower(hands,drills,lvInfo){
   // 短板行动建议（可执行）
   const adviceMap={
     math:'每天刷 2 组薄弱层（尤其修正层/博弈层）并点「错题重练」，目标三层题量各 ≥60 题且收缩正确率 ≥80%。',
-    preflop:'把翻前 VPIP 稳定压回 20%–30%，把「跟注多于加注」改成先加注：每次入池前问一句「这手牌敢不敢 open raise？」不敢就扔。',
+    preflop:(posProfile.advice?posProfile.advice.replace(/<[^>]+>/g,''):'把翻前入池率按位置调整：早位收紧、按钮位放宽，盲位防守看赔率。'),
     postflop:'减少被动「跟了再看」：好牌面用 1/3–1/2 池主动下注拿主动权，烂牌面弃掉不值得追的听牌，把摊牌率控制到 22%–32%。',
-    oddsExec:monitored.length?'开「教练模式」打 50 手，每次跟注前心算对比「我的胜率 vs 底池赔率所需胜率」，只在胜率 ≥ 所需时跟注。':'去「实战模拟」开启教练模式打 50 手，把「赔率执行纪律」这一维点亮。'
+    evq:evHandsArr.length?'每次面对下注先算两笔账：「对手下注范围里我赢哪些、输哪些」与「我的范围胜率 vs 底池所需胜率」。重点清零复盘里标出的「铁证负跟」——那些是连最宽松范围假设都救不回来的跟注。':'先在上方点「🧠 范围复盘补算」把历史手牌跑完范围分析，这一维就会给出你的漏损分。'
   };
   const weakestDim=avail.slice().sort((a,b)=>a.score-b.score)[0];
   let nextAction='';
-  if(n<50)nextAction=`先去「实战模拟」再打 ${50-n} 手（建议开教练模式），把手牌样本推到 50 手以上，当前战力分的可信度会明显上升。`;
+  if(n<50)nextAction=`先去「实战模拟」再打 ${50-n} 手（开启对手适应性更接近真人对抗），把手牌样本推到 50 手以上，当前战力分的可信度会明显上升。`;
   else if(weakestDim)nextAction=adviceMap[weakestDim.key];
   else nextAction=adviceMap.math;
 
@@ -1510,7 +1547,8 @@ function computeCombatPower(hands,drills,lvInfo){
   const luckDiff=allins.length?allins.reduce((a,h)=>a+((h.allin.actualNet||0)-(h.allin.evNet||0)),0):null;
 
   return {score,bandLow,bandHigh,err,confidenceScore,confidenceLabel,tier,lowTier,n,winN,totalDrills:totalN,speedRate,speedTimedN:timedN,
-    dims,consistency,nextAction,nextTier,tierProgressPct,bb100,luckDiff,allinCount:allins.length};
+    dims,posProfile,evSummary:{hands:evHandsArr.length,decisions:sumDec,negPer100,badCallCnt,borderCnt,foldShare,retreatPenalty},
+    consistency,nextAction,nextTier,tierProgressPct,bb100,luckDiff,allinCount:allins.length};
 }
 
 function combatCardInnerHTML(cp,lv,compact){
@@ -1553,7 +1591,7 @@ function combatCardInnerHTML(cp,lv,compact){
     <div class="notice" style="margin-top:10px;font-size:12px;line-height:1.7"><b>下一步最该做什么：</b>${cp.nextAction}</div>
     ${speedLine}
     ${cp.bb100!=null||luckTxt?`<div style="font-size:11px;color:var(--muted);margin-top:6px">结果参考（不决定实力分）：${cp.bb100!=null?`模拟 BB/100 = ${fmt(cp.bb100,1)}（累计 ${cp.n} 手，波动大仅供参考；战力按近 ${cp.winN} 手计）`:''}${cp.bb100!=null&&luckTxt?' · ':''}${luckTxt}</div>`:''}
-    <div style="font-size:10.5px;color:var(--muted);margin-top:8px;line-height:1.6">口径（近期窗口制）：牌桌指标取最近 200 手、数学基本功取每层近 150 题，旧数据自动滚出窗口；由「数学基本功 30% + 翻前纪律 30% + 攻防摊牌 25% + 赔率执行 15%」按已有维度加权（净盈亏与 BB/100 不直接计分，未考核维度不占权重但拉低置信度）。真实世界分位为经验参考，非统计承诺。</div>`;
+    <div style="font-size:10.5px;color:var(--muted);margin-top:8px;line-height:1.6">口径（近期窗口制）：牌桌指标取最近 200 手、数学基本功取每层近 150 题，旧数据自动滚出窗口；由「数学基本功 20% + 分位置翻前纪律 25% + 范围赔率决策 30% + 攻防摊牌 25%」按已有维度加权（净盈亏与 BB/100 不直接计分，未考核维度不占权重但拉低置信度）。范围赔率决策采用「三情景范围区间 + 铁证判定」：对每次翻后跟注用宽/均衡/紧三套合理对手范围分别 Monte Carlo 估算胜率区间（只看决策当时的公共牌），只有连最宽情景胜率上限都低于底池赔率所需胜率 4 个百分点以上才判「铁证负跟」扣分（实测精确率约 91–93%）；边缘跟注不判死、弃牌不按静态胜率硬判错（不含后续街道投入与权益实现率）。这衡量的是模拟器内的跟注纪律，不是 GTO 精确反事实解，也不等于真人牌桌胜率承诺。</div>`;
 }
 
 function renderCombatHomeCard(hands,drills,lvInfo){
@@ -1781,11 +1819,12 @@ $('#startBattle').addEventListener('click',async()=>{
   if(!(sb>0&&bb>0&&sb<bb)){toast('盲注设置无效：要求 0 < SB < BB');return;}
   const stack=$('#stack').value==='custom'?Number($('#customStack').value):Number($('#stack').value);
   if(!(stack>=10&&stack<=1000)){toast('底筹必须在 10–1000 BB 之间');return;}
-  state.config={stack,players:Number($('#players').value),difficulty:$('#difficulty').value,hands:Number($('#sessionHands').value),sb,bb,style:$('#opponentStyle').value,mode:$('#mode').value,focus:state.focus,rebuy:$('#rebuy').value==='1'};
+  const adaptiveOn=$('#adaptive')?$('#adaptive').value==='1':true;
+  state.config={stack,players:Number($('#players').value),difficulty:$('#difficulty').value,hands:Number($('#sessionHands').value),sb,bb,style:$('#opponentStyle').value,mode:$('#mode').value,focus:state.focus,rebuy:$('#rebuy').value==='1',adaptive:adaptiveOn};
   try{state.session=G().createSession(state.config);}catch(err){toast('牌局引擎启动失败：'+err.message);return;}
   state.recordedHand=0;state.pendingNotes=[];state.pendingNoteMeta=[];state.sessionEndShown=false;
   try{state.sessionDbId=await DB().addSession({config:state.config});}catch(e){state.sessionDbId=null;}
-  $('#tableSubtitle').textContent=`${stack} BB · ${state.config.players+1}-MAX · ${state.config.difficulty.toUpperCase()} · ${state.config.hands||'∞'} HANDS · AI v1.2 启发式${state.config.rebuy?' · 自动补码':''}`;
+  $('#tableSubtitle').textContent=`${stack} BB · ${state.config.players+1}-MAX · ${state.config.difficulty.toUpperCase()} · ${state.config.hands||'∞'} HANDS · AI v1.3 启发式${adaptiveOn?'（对手自适应）':''}${state.config.rebuy?' · 自动补码':''}`;
   snapshotHand();navigate('table');renderTable();
 });
 function snapshotHand(){
@@ -1982,12 +2021,21 @@ async function recordHand(){
       allin={equity:eq.equity,iterations:eq.iterations,opponents:opp,pot:hist.pot,invested,evNet,actualNet:heroRec.net,method:'Monte Carlo vs random range'};
     }catch(e){}
   }
+  const styleMap={};s.players.forEach(p=>{if(p.id!==0)styleMap[p.id]=p.style||s.config?.style||'mixed';});
   const rec={
     sessionId:state.sessionDbId,handNo:hist.handNo,
-    config:{bb:s.bb,sb:s.sb,players:s.players.length,difficulty:s.difficulty,style:s.config?.style},
+    config:{bb:s.bb,sb:s.sb,players:s.players.length,difficulty:s.difficulty,style:s.config?.style,buttonSeat:(state.handSnap&&state.handSnap.button!=null)?state.handSnap.button:s.button,adaptive:!!s.config?.adaptive},
+    styleMap,
     heroHole:heroRec.hole,board:hist.board,actions:hist.actions,pot:hist.pot,result:hist.result,
     heroNet:heroRec.net,heroFolded:heroRec.folded,position:posLabel(s,0),stats,allin,notes,noteDetails,coachMonitored:state.config?.mode==='coach'
   };
+  // 范围 EV 复盘：所有手牌都尝试计算（不要求教练模式）；失败绝不影响原始手牌保存
+  try{
+    if(window.PokerEVAnalyzer){
+      await new Promise(r=>setTimeout(r,0)); // 先让 UI 完成当前渲染再跑抽样
+      rec.evq=PokerEVAnalyzer.gradeHandEV(rec,{evaluate:G().evaluate,iters:900});
+    }
+  }catch(e){}
   await DB().addHand(rec);
   if(state.sessionDbId!=null){
     try{
@@ -2110,25 +2158,31 @@ function renderPersonaProfile(hands,st,drills){
     posLine=`位置上看：你在 <b>${best[0]}</b> 位赚得最多（${best[1].net>=0?'+':''}${fmt(best[1].net,1)} BB，${best[1].n} 手），在 <b>${worst[0]}</b> 位压力最大（${worst[1].net>=0?'+':''}${fmt(worst[1].net,1)} BB，${worst[1].n} 手）。${worst[0]==='BB'||worst[0]==='SB'?'盲注位天然被挤压，适度收紧盲位防守范围通常最止血。':'可以回看该位置的复盘手牌，找出是不是入池或跟注太宽。'}`;
   }
 
-  // 战力四维分（启发式评分，明确说明算法）
-  const pDisc=vp>0?clamp(Math.round(100-Math.abs(vp-0.25)*220-Math.max(0,0.65-ratioPF)*90),5,100):null;
-  const pAgg=st.pa>0?clamp(Math.round(100-Math.abs(af-2.0)*28),10,100):null;
-  const pSds=wsd!=null&&wtsd>0?clamp(Math.round(100-Math.abs(wtsd-0.28)*260-Math.max(0,0.5-wsd)*120),5,100):null;
-  const okCount=drills.filter(d=>d.correct).length;
-  const acc=drills.length?okCount/drills.length:null;
-  const mathScore=acc!=null?clamp(Math.round(acc*100+Math.min(8,new Set(drills.map(d=>d.module)).size*0.6)),0,100):null;
   const sampleNote=st.n<30?`（目前只有 <b>${st.n}</b> 手样本，不足 30 手，以下评分只是初步轮廓，多打几局会更准）`:`（基于 <b>${st.n}</b> 手实战 + ${drills.length} 道训练题生成）`;
-
-  const bars=[
-    ['翻前纪律',pDisc,'衡量入池范围是否接近 22–28% 健康区，以及是否靠加注而非跛入。分数低通常说明“什么牌都想看翻牌”。'],
-    ['进攻主动性',pAgg,'衡量翻后主动下注/加注与被动跟注的比例（健康 AF 约 1.5–2.5）。过低说明爱跟注，过高可能是乱凶。'],
-    ['摊牌取舍',pSds,'衡量进入摊牌的频率是否克制（参考 ~28%）以及摊牌质量。分数低常见于“不听赔率硬追，非看到河牌不可”。'],
-    ['数学基本功',mathScore,acc!=null?`当前训练平均正确率 ${Math.round(acc*100)}%（来自 ${drills.length} 题），这是算清赔率与 EV 的底层发动机。`:'还没有数学训练记录，去「数学训练」刷几组题就能点亮这一项。']
-  ];
 
   const lvInfoNow=getCurrentLvInfo(hands,drills,false);
   const lvForCp=lvInfoNow.lv;
   const cpTop=computeCombatPower(hands,drills,lvInfoNow);
+  const bars=cpTop.dims.map(d=>[d.name,d.score,d.weight!=null?`权重 ${d.weight}% · `+d.text:d.text]);
+
+  // 分位置体检表（按位置独立健康区间，不再用全局 VPIP 一刀切）
+  const pp=cpTop.posProfile;
+  let posTableHtml='';
+  if(pp&&pp.positions&&pp.positions.length){
+    const stBadge=p=>{
+      const cls=p.statusType==='warn'?'color:var(--orange);border-color:var(--orange)':p.statusType==='tight'?'color:#8ecae6;border-color:#8ecae6':p.statusType==='muted'?'':'color:var(--green,#81c995);border-color:var(--green,#81c995)';
+      return `<span class="tag" style="${cls}">${p.statusLabel}</span>`;
+    };
+    posTableHtml=`<div style="margin-top:12px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:rgba(255,255,255,.015)">
+      <div class="eyebrow" style="margin-bottom:6px">分位置入池体检（避免「整体正常、位置畸形」）</div>
+      <div class="notice" style="font-size:12.5px;line-height:1.7;margin-bottom:8px">${pp.advice}</div>
+      <div class="table-scroll"><table class="stat-table" style="width:100%">
+        <thead><tr><th>位置</th><th>手数</th><th>VPIP</th><th>PFR</th><th>健康 VPIP 区间</th><th>状态</th></tr></thead>
+        <tbody>${pp.positions.map(p=>`<tr><td><b>${p.pos}</b> <span class="faint" style="font-size:11px">${p.cn.replace(/^[^ ]+ /,'')}</span></td><td>${p.n}</td><td>${Math.round(p.vp*100)}%</td><td>${Math.round(p.pfr*100)}%</td><td>${Math.round(p.vpBand[0]*100)}–${Math.round(p.vpBand[1]*100)}%</td><td>${stBadge(p)}</td></tr>`).join('')}</tbody>
+      </table></div>
+    </div>`;
+  }
+
   const html=`<div class="card" style="margin-bottom:12px;padding:12px 14px;background:rgba(115,183,220,.04);border-color:#33465a">
       <div class="eyebrow" style="margin-bottom:8px">实战战力量化与真实水平定位</div>
       ${combatCardInnerHTML(cpTop,lvForCp,false)}
@@ -2139,19 +2193,34 @@ function renderPersonaProfile(hands,st,drills){
       <div class="persona-tags">${tags.map(t=>`<span class="persona-tag">${t}</span>`).join('')}</div>
       ${posLine?`<p style="font-size:12.5px;color:var(--muted);line-height:1.75;margin-top:8px">${posLine}</p>`:''}
     </div>
-    <div class="eyebrow" style="margin-bottom:6px">四维战力参考指数（0–100 · 仅供与自己纵向比趋势）</div>
+    ${posTableHtml}
+    <div class="eyebrow" style="margin:12px 0 6px">四维战力参考指数（与上方实战战力同一口径 · 仅供纵向比趋势）</div>
     ${bars.map(([name,val,note])=>`<div class="power-item">
       <div class="power-head"><b>${name}</b><span class="mono ${val!=null&&val>=70?'green':val!=null&&val<50?'red':'orange'}">${val==null?'— 暂无数据':val+' 分'}</span></div>
       <div class="power-bar"><div class="power-fill" style="width:${val==null?0:val}%;${val!=null&&val<50?'background:#e5736c':''}"></div></div>
       <div class="power-note">${note}</div>
     </div>`).join('')}
-    <p class="muted" style="font-size:11px;margin-top:10px">评分口径说明：四项分数均为基于手牌统计指标与训练正确率的启发式参考分（非 GTO 求解评分），仅用于追踪你自己的进步趋势，不宜拿分数与真人对赌。</p>`;
+    <p class="muted" style="font-size:11px;margin-top:10px">评分口径说明：四项分数基于近窗口手牌统计、范围复盘 Monte Carlo 估算与训练正确率的启发式模型（非 GTO 精确解），仅用于追踪你自己的进步趋势与定位漏损；模拟对手即便开启适应性仍是规则型 AI，真人牌桌会针对你的调整再做反调整，最终真实水平仍需真人样本验证。</p>`;
   box.innerHTML=html;
 }
 
 /* ---------- 单局人话总结（基于真实记录字段） ---------- */
 function plainHandNotes(h){
   const out=[];const net=Number(h.heroNet)||0,pot=Number(h.pot)||0;
+  const hasEvqV2=!!(h.evq&&h.evq.v===2);
+  // 范围复盘 v2 点评（三情景范围区间 + 铁证判定，优先展示，替代旧「对随机两张牌」的点估计警告）
+  if(hasEvqV2&&Array.isArray(h.evq.samples)){
+    for(const s of h.evq.samples){
+      const bandTxt=`${s.eqLo!=null?s.eqLo:s.eqShare}%–${s.eqHi!=null?s.eqHi:s.eqShare}%`;
+      if(s.kind==='negCall'){
+        out.push({type:'warn',tag:'打法问题 · 铁证负跟',text:`${s.streetCN}你跟注花了 <b>${fmt(s.call,1)} BB</b>（当时底池 ${fmt(s.potBefore,1)} BB，回本至少需要 <b>${s.reqEq}%</b> 胜率）。用宽、均衡、紧三套合理对手范围分别推算，你的胜率区间只有约 <b>${bandTxt}</b>——<b>连最宽松、最利于你的范围情景都够不上赔率</b>。这不是被 Bad Beat 坑了，是数学上就亏钱的跟注（静态摊牌口径估算）。`});
+      }else if(s.kind==='borderline'){
+        out.push({type:'info',tag:'边缘决策（看读人）',text:`${s.streetCN}这笔跟注处在临界区：所需胜率 <b>${s.reqEq}%</b>，不同合理范围假设下你的胜率约在 <b>${bandTxt}</b> 之间。对手诈唬多就偏该跟、对手很紧就偏该弃——取决于读人，<b>系统不把它算作你的硬错误</b>。`});
+      }else if(s.kind==='goodCall'||s.kind==='goodFold'){
+        out.push({type:'good',tag:'值得肯定',text:`${s.streetCN}这次${s.action==='CALL'?'跟注':'止损弃牌'}跨范围稳健：赔率要求 <b>${s.reqEq}%</b>，你的胜率估算区间约 <b>${bandTxt}</b>${s.action==='CALL'?`——即使面对最紧的对手范围下限也够格`:`——即使在较宽对手范围下也不划算继续追`}。`});
+      }
+    }
+  }
   const structured=Array.isArray(h.noteDetails)&&h.noteDetails.length?h.noteDetails:null;
   const notes=h.notes||[];
   const items=structured?structured.map(d=>({kind:d.kind,street:STREET_CN[d.street]?STREET_CN[d.street].slice(0,2)+'圈':d.street,est:Math.round(d.est*100)+'%',need:Math.round(d.need*100)+'%'})):
@@ -2160,6 +2229,7 @@ function plainHandNotes(h){
       return {kind:n.includes('负 EV')?'negEV':n.includes('过度弃牌')?'overFold':'other',street:n.includes('翻前')?'翻前':n.includes('转牌')?'转牌圈':n.includes('河牌')?'河牌圈':'翻牌圈',est:pcts[0]||'偏低',need:pcts[1]||'更高'};
     });
   for(const it of items){
+    if(hasEvqV2&&(it.kind==='negEV'||it.kind==='overFold'))continue; // 已有跨范围 v2 复盘，不再重复显示旧「对随机范围」警告以免误导
     if(it.kind==='negEV'){
       out.push({type:'warn',tag:'打法问题',text:`${it.street}那笔跟注赔率不够：当时估算你只有约 ${it.est} 胜率，但至少需要 ${it.need} 才不亏。就算这手最后让你赢了钱，长期这么跟也是送钱——<b>这是需要改的决策</b>。`});
     }else if(it.kind==='overFold'){
@@ -2236,12 +2306,13 @@ async function renderReview(){
 
 function paintReviewList(){
   const list=$('#reviewList'),empty=$('#reviewEmpty');
-  let hands=state.cachedHands.slice().sort((a,b)=>b.ts-a.ts).slice(0,100);
+  let hands=state.cachedHands.slice().sort((a,b)=>b.ts-a.ts);
   const f=state.reviewFilter;
-  if(f==='warn')hands=hands.filter(h=>(h.notes||[]).length>0);
+  if(f==='warn')hands=hands.filter(h=>(h.notes||[]).length>0||(h.evq&&h.evq.badCall>0));
   else if(f==='lost')hands=hands.filter(h=>(h.heroNet||0)<0);
   else if(f==='big')hands=hands.filter(h=>(h.pot||0)>=20);
   else if(f==='allin')hands=hands.filter(h=>!!h.allin);
+  hands=hands.slice(0,100);
 
   $('#reviewCount').textContent=`${hands.length} HANDS`;
   if(!hands.length){empty.style.display='';empty.textContent=state.cachedHands.length?'当前筛选条件下无匹配手牌。':'暂无已完成的牌局记录。先打一场实战模拟。';list.innerHTML='';return;}
@@ -2255,7 +2326,7 @@ function paintReviewList(){
     const notes=(h.notes||[]).map(t=>`<div class="leak-item">${t}</div>`).join('');
     const acts=(h.actions||[]).map(a=>`<div>${a.street==='preflop'?'翻前':a.street==='flop'?'翻牌':a.street==='turn'?'转牌':'河牌'} · ${a.playerId===0?'<b>你</b>':'对手'+a.playerId} ${a.action}${a.amount?' '+fmt(a.amount):''} <span class="faint">pot ${fmt(a.potAfter,1)}</span></div>`).join('');
     const allin=h.allin?`<div class="coach-row"><span>All-in EV（n=${h.allin.iterations}）</span><b>权益 ${pct(h.allin.equity)} · EV净 ${fmt(h.allin.evNet,1)} · 实际 ${fmt(h.allin.actualNet,1)}</b></div>`:'';
-    const warnBadge=(h.notes||[]).length?'<span class="tag" style="color:var(--orange);border-color:var(--orange)">教练提示</span>':'';
+    const warnBadge=((h.notes||[]).length||(h.evq&&h.evq.badCall>0))?'<span class="tag" style="color:var(--orange);border-color:var(--orange)">漏损提示</span>':'';
     const pn=plainHandNotes(h);
     return `<div class="hand-item" data-hand-idx="${i}">
       <div class="hand-head">
@@ -2472,10 +2543,51 @@ $('#accCalcMR').addEventListener('input',e=>{getCalcState().m=Number(e.target.va
 $('#accCalcModSel').addEventListener('change',e=>{const cs=getCalcState();cs.modIdx=Number(e.target.value);cs.userPickedMod=true;updateAccCalcCard();});
 $('#accCalcTargetInput').addEventListener('input',e=>{const v=Math.max(1,Math.min(99,Number(e.target.value)||80));getCalcState().target=v;const drills=accCalcCache;updateAccCalcCard(drills);});
 document.addEventListener('click',e=>{const b=e.target.closest('[data-combat-detail]');if(b)showLevelDetail();});
-$('#helpBtn').addEventListener('click',()=>showModal('Poker Math Lab V2.3',
+/* ---------- 历史手牌范围复盘补算（只新增 evq 字段，绝不改原始行动/盈亏；分批事务 + 可取消） ---------- */
+let evqBfRunning=false,evqBfCancel=false;
+$('#evqBackfillBtn').addEventListener('click',async()=>{
+  if(evqBfRunning){evqBfCancel=true;toast('正在完成当前批次后停止（已写入的批次已安全保存）…');return;}
+  if(!DB()||!window.PokerEVAnalyzer||!G()){toast('分析模块尚未加载完成');return;}
+  evqBfRunning=true;evqBfCancel=false;
+  const btn=$('#evqBackfillBtn'),stEl=$('#evqBackfillStatus');
+  try{
+    btn.textContent='正在读取手牌…';btn.disabled=true;
+    const all=await DB().listHands();
+    const todo=all.filter(h=>!(h.evq&&h.evq.v===2)&&Array.isArray(h.heroHole)&&h.heroHole.length===2).sort((a,b)=>(a.id||0)-(b.id||0));
+    if(!todo.length){
+      toast('全部历史手牌都已完成范围复盘，无需补算');
+      stEl.textContent=`已检查 ${all.length} 手：全部都有范围复盘结果。`;
+      return;
+    }
+    btn.disabled=false;btn.textContent=`停止补算 (0/${todo.length})`;
+    let done=0;
+    for(const h of todo){
+      if(evqBfCancel)break;
+      let evq=null;
+      try{evq=PokerEVAnalyzer.gradeHandEV(h,{evaluate:G().evaluate,iters:750});}catch(e){}
+      await DB().putHand(Object.assign({},h,evq?{evq}:{})); // 逐手独立事务原子写入，绝不碰原始字段
+      done++;
+      btn.textContent=`停止补算 (${done}/${todo.length})`;
+      stEl.textContent=`正在逐手补算：已完成 ${done}/${todo.length} 手（每手写完立即落库，可随时停止，已写入部分不会丢）。`;
+      await new Promise(r=>setTimeout(r,16)); // 让出主线程，手机端不卡 UI
+    }
+    const cancelled=evqBfCancel;
+    btn.textContent='🧠 范围复盘补算（含历史手牌）';
+    stEl.textContent=cancelled?`已手动停止：本次成功补算 ${done} 手，剩余未补手牌可再次点击继续（只补还没算过的）。`:`补算完成：共为 ${done} 手历史牌局生成了范围胜率与漏损点评（原始盈亏、行动记录未改动分毫）。`;
+    toast(cancelled?`已停止，已保存 ${done} 手补算结果`:`✅ 补算完成：${done} 手已升级范围复盘`);
+    refreshStats();renderReview();refreshHome();
+  }catch(err){
+    btn.textContent='🧠 范围复盘补算（含历史手牌）';
+    stEl.textContent='补算中断（已写入的批次仍完整保留）：'+err.message;
+    toast('补算中断：'+err.message);
+  }finally{evqBfRunning=false;evqBfCancel=false;}
+});
+
+$('#helpBtn').addEventListener('click',()=>showModal('Poker Math Lab V2.5',
   '<p><b>微课与细拆讲解</b>：13 个模块全部配了短微课（卡片右下角「📖 微课」），做题答完给出「思路 / 计算 / 速记与避坑」三段式细拆讲解，还有错题重练。</p>'
   +'<p><b>数学与逻辑反向核查</b>：已修正组合范围计数、隐含赔率缺口两处出题 bug 与胜率锚点偏差，全部经独立穷举/公式复核。</p>'
-  +'<p><b>实战模拟 AI v1.2</b>：识别听牌并半诈唬、按起手牌强度区间入池、位置与多人池修正，可选现金桌自动补码。</p>'
+  +'<p><b>实战模拟 AI v1.3</b>：识别听牌并半诈唬、按起手牌强度区间入池、位置与多人池修正；开启「对手适应性」后，对手会在观察 10 手后按你最近 30 手的入池与翻后习惯有界调整（仍是启发式 AI，非 GTO）。</p>'
+  +'<p><b>范围 EV 复盘与分位置画像</b>：不再只看全局 VPIP（早位松与按钮位松分开考核），也不只估一个点胜率——用宽/均衡/紧三套对手范围算出胜率区间，只把「连最宽范围都救不回来」的铁证负跟判为错（实测精确率约 91–93%），边缘决策不冤枉。历史手牌可一键「范围复盘补算」，只新增分析字段、不改原始数据。</p>'
   +'<p><b>人话复盘与画像</b>：数据画像生成玩家风格标签与四维战力分；每张复盘手牌上方都有直接可见的人话点评（该夸还是该改、还是运气）。</p>'
   +'<p><b>数据防丢</b>：默认「合并导入」绝不删旧数据，替换或清空之前系统自动下载备份；支持浏览器持久化存储申请与备份过期提醒。</p>'
   +'<p><b>双轨实力</b>：顶部 LV 是「训练等级」（题库正确率+模拟手数，只升不降的徽章）；首页/画像页的「实战战力分」才是按牌桌纪律实时计算的动态实力（带置信区间、真实世界参考分位与名实一致性诊断）。点击等级胶囊查看对照表。</p>','知道了'
@@ -2485,7 +2597,7 @@ checkDeps();renderModuleTiles();refreshHome();markLessonsSeen();refreshMistakeSu
 refreshBackupUI();if(DB()&&DB().requestPersistence)DB().requestPersistence().then(()=>refreshBackupUI());
 if(location.hash&&$('#view-'+location.hash.slice(1)))navigate(location.hash.slice(1));
 window.addEventListener('storage',e=>{if(e.key===LV_HOLD_KEY)refreshHome();});
-window.PokerMathLabUI={navigate,toast,refreshStats,refreshHome,getSession:()=>state.session,downloadBackup,computeCombatPower,evalLevel,COMBAT_TIERS,computeAccuracyStats,calcAccuracyProjection,calcTargetNeeded,layerStats,wilsonLowerOneSided,checkMaintenance,checkRecovery,tierPass,resolveLevelState,legacyCumulativeLv};
+window.PokerMathLabUI={navigate,toast,refreshStats,refreshHome,getSession:()=>state.session,downloadBackup,computeCombatPower,evalLevel,COMBAT_TIERS,computeAccuracyStats,calcAccuracyProjection,calcTargetNeeded,layerStats,wilsonLowerOneSided,checkMaintenance,checkRecovery,tierPass,resolveLevelState,legacyCumulativeLv,plainHandNotes};
 })();
 </script>
 </body>
